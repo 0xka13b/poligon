@@ -1,0 +1,44 @@
+@import '@fontsource/sofia-sans-extra-condensed/900.css';
+/* 1u = one pixel of a 1600x900 frame, set from drillboard.js. The picker is a dark plate like the HUD, the result is a paper score sheet. */
+.db { pointer-events: none; display: grid; place-items: center; font-size: calc(18 * var(--u)); line-height: 1.2; user-select: none; }
+.db[hidden] { display: none; }
+.db > section { animation: db-in .2s var(--ease); }
+.db b, .db kbd, .db dd { font-family: var(--mono); font-weight: 500; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
+.db ol { list-style: none; padding: 0; }
+.db .db-st { font-weight: 900; line-height: .9; letter-spacing: -.005em; } .db .cut { display: inline-block; mask: linear-gradient(90deg, #000 45%, transparent 45% 55%, #000 55%); }
+.db-head { display: flex; justify-content: space-between; align-items: baseline; gap: calc(20 * var(--u)); padding: calc(15 * var(--u)) calc(20 * var(--u)) calc(9 * var(--u)); } .db-head .db-st { font-size: calc(44 * var(--u)); } .db-head > span { white-space: nowrap; }
+
+/* picker */
+.db-pick, .db-brief { background: rgb(13 14 12 / .93); border: 1px solid var(--line); color: var(--bone); }
+.db-pick { width: calc(590 * var(--u)); } .db-pick .db-head > span { color: var(--bone-2); }
+.db-list { border-top: 1px solid var(--line); }
+.db-list li { display: grid; grid-template-columns: calc(40 * var(--u)) 1fr auto; align-items: center; height: calc(39 * var(--u)); padding: 0 calc(20 * var(--u)); border-bottom: 1px solid var(--line); }
+.db-list .n { font-size: calc(14 * var(--u)); color: var(--bone-2); } .db-list .nm { font-weight: 700; font-size: calc(24 * var(--u)); line-height: 1; } .db-list .best { font-size: calc(14 * var(--u)); color: var(--bone-2); }
+.db-list li.sel { background: var(--bone); color: var(--ink); } .db-list li.sel b { color: var(--ink-3); }
+.db-list li.run .nm::after { content: ''; display: inline-block; width: calc(10 * var(--u)); height: calc(10 * var(--u)); margin-left: calc(10 * var(--u)); background: var(--flag); }
+.db-detail { padding: calc(14 * var(--u)) calc(20 * var(--u)) 0; min-height: calc(142 * var(--u)); display: flex; flex-direction: column; justify-content: space-between; } .db-detail p { font-size: calc(20 * var(--u)); text-wrap: pretty; }
+.db-facts { display: flex; margin: calc(13 * var(--u)) 0 0; border-top: 1px solid var(--line); } .db-facts > div { flex: 1 1 auto; padding: calc(8 * var(--u)) calc(14 * var(--u)) calc(10 * var(--u)); border-left: 1px solid var(--line); } .db-facts > :first-child { padding-left: 0; border-left: 0; } .db-facts > :last-child { padding-right: 0; }
+.db-facts dt { color: var(--bone-2); font-size: calc(16.5 * var(--u)); } .db-facts dd { font-size: calc(13.5 * var(--u)); white-space: nowrap; margin-top: calc(2 * var(--u)); }
+.db-keys { display: flex; gap: calc(20 * var(--u)); padding: calc(9 * var(--u)) calc(20 * var(--u)) calc(10 * var(--u)); border-top: 1px solid var(--line); font-size: calc(17 * var(--u)); color: var(--bone-2); } .db-keys span { display: flex; align-items: center; gap: calc(6 * var(--u)); }
+.db kbd { min-width: calc(23 * var(--u)); padding: calc(3 * var(--u)) calc(6 * var(--u)); text-align: center; font-size: calc(12.5 * var(--u)); line-height: 1.2; background: var(--bone); color: var(--ink); } .db kbd + kbd { margin-left: calc(-3 * var(--u)); }
+
+/* briefing: high in the frame, the line of sight stays open */
+.db[data-view=brief] { place-items: start center; padding-top: calc(112 * var(--u)); } .db-brief { width: calc(560 * var(--u)); padding-top: calc(17 * var(--u)); }
+.db-brief > :not(.db-keys) { margin-inline: calc(20 * var(--u)); } .db-brief .db-st { font-size: calc(50 * var(--u)); } .db-brief p { margin-top: calc(9 * var(--u)); font-size: calc(21 * var(--u)); text-wrap: pretty; }
+
+/* score sheet */
+.db-sheet { --paper: color-mix(in oklab, var(--bone), var(--ink) 9%); --rule: rgb(13 14 12 / .3); --soft: #4b4c42; width: calc(560 * var(--u)); background: var(--paper); color: var(--ink); }
+.db-sheet .db-head { border-bottom: calc(3 * var(--u)) solid var(--ink); } .db-sheet .db-head > span { font-weight: 700; font-size: calc(20 * var(--u)); }
+.db-total { display: flex; justify-content: space-between; align-items: center; gap: calc(16 * var(--u)); padding: calc(15 * var(--u)) calc(20 * var(--u)) calc(9 * var(--u)); } .db-total .v b { font-size: calc(58 * var(--u)); line-height: .95; letter-spacing: -.07em; } .db-total .v span { font-family: var(--mono); font-size: calc(19 * var(--u)); margin-left: calc(9 * var(--u)); letter-spacing: -.04em; } .db-total .unit { display: block; font-size: calc(19 * var(--u)); color: var(--soft); margin-top: calc(6 * var(--u)); }
+.db-grade { font-weight: 900; font-size: calc(33 * var(--u)); line-height: 1; padding: calc(8 * var(--u)) calc(13 * var(--u)) calc(7 * var(--u)); border: calc(3 * var(--u)) solid currentColor; white-space: nowrap; } .g0 .db-grade { background: var(--ink); color: var(--paper); border-color: var(--ink); } .g3 .db-grade { border-style: dashed; color: var(--soft); }
+.db-rec { display: flex; justify-content: space-between; margin: 0 calc(20 * var(--u)); padding: calc(6 * var(--u)) 0; border-top: 1px solid var(--rule); font-size: calc(19 * var(--u)); } .db-rec.new { margin: 0; padding: calc(7 * var(--u)) calc(20 * var(--u)); border: 0; background: var(--flag); } .db-rec.new b { font: 700 calc(22 * var(--u)) / 1.1 var(--display); letter-spacing: 0; } .db-rec.note { font-weight: 700; }
+.db-plot { display: block; width: calc(520 * var(--u)); margin: calc(8 * var(--u)) calc(20 * var(--u)) calc(9 * var(--u)); overflow: visible; }
+.db-plot path, .db-plot circle, .db-plot rect { fill: none; stroke: var(--ink); stroke-width: 1; } .db-plot .grid { stroke: var(--rule); } .db-plot .axis { stroke-width: 1.5; } .db-plot .frame { stroke: var(--ink); }
+.db-plot .shot { stroke-width: 3; } .db-plot .shot.bad { stroke: var(--flag); } .db-plot .band { fill: rgb(13 14 12 / .22); stroke: none; } .db-plot .fig { fill: var(--ink); stroke: none; } .db-plot .fig.miss { fill: none; stroke: var(--ink); stroke-width: 1.5; }
+.db-plot .gong { stroke-width: 1.5; stroke-dasharray: 3 3; } .db-plot .gong.hit { fill: var(--ink); stroke-dasharray: none; } .db-plot .dot { fill: var(--flag); stroke: none; } .db-plot .hole { fill: rgb(13 14 12 / .2); } .db-plot .pt { fill: var(--ink); stroke: none; } .db-plot .own { stroke-width: 1.5; stroke-dasharray: 5 4; } .db-plot .mean { stroke: var(--flag); stroke-width: 2.5; }
+.db-plot text { fill: var(--ink); font: 500 12px var(--mono); letter-spacing: -.04em; } .db-plot .tick { font-size: 11px; fill: var(--soft); } .db-plot .txt { font: 500 17px var(--display); letter-spacing: 0; }
+.db-lines { margin: 0 calc(20 * var(--u)); } .db-lines > div { display: flex; justify-content: space-between; align-items: baseline; gap: calc(16 * var(--u)); padding: calc(5 * var(--u)) 0 calc(4 * var(--u)); border-top: 1px solid var(--rule); } .db-lines dt { font-size: calc(20 * var(--u)); } .db-lines dd { font-size: calc(14.5 * var(--u)); text-align: right; } .db-lines .ok dd { font-weight: 800; } .db-lines .bad dd { font-weight: 800; box-shadow: 0 calc(3 * var(--u)) 0 var(--flag); }
+.db-sheet .db-keys { margin-top: calc(9 * var(--u)); color: var(--ink); border-top: calc(3 * var(--u)) solid var(--ink); } .db-sheet kbd { background: var(--ink); color: var(--paper); }
+
+@keyframes db-in { from { opacity: 0; transform: translateY(calc(8 * var(--u))); } }
+@media (prefers-reduced-motion: reduce) { .db > section { animation: none; } }

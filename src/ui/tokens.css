@@ -1,0 +1,15 @@
+@import '@fontsource-variable/martian-mono';
+@import '@fontsource/sofia-sans-extra-condensed/500.css';
+@import '@fontsource/sofia-sans-extra-condensed/700.css';
+:root {
+  --ink: #0d0e0c; --ink-2: #161814; --ink-3: #23261f; --line: #3a3e33; --bone: #e4e0d2; --bone-2: #a9a798; --bone-3: #8b8a7d;
+  --flag: #ff5a1f; --ok: #9fc46a; --warn: #e6b450;
+  --display: 'Sofia Sans Extra Condensed', 'Arial Narrow', sans-serif; --mono: 'Martian Mono Variable', ui-monospace, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; background: #000; color: var(--bone); font-family: var(--display); overflow: hidden; -webkit-font-smoothing: antialiased; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+.layer { position: fixed; inset: 0; } .layer[hidden] { display: none; } #hud { pointer-events: none; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--flag); outline-offset: 2px; }

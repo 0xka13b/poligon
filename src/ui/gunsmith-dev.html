@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>gunsmith dev</title><link rel="icon" href="data:,"></head>
+<body><canvas id="view" tabindex="0"></canvas><div id="gunsmith" class="layer"></div>
+<script type="module">
+// Dev only: the armoury with the real pipeline and ballistics solver, without building the world.
+//   src/ui/gunsmith-dev.html?weapon=ID&mode=built|strip|cycle&slot=optic&t=1.9&yaw=&pitch=&zoom=&set=optic:acog,finish:fde
+import * as THREE from 'three';
+import './tokens.css';
+import { createBus } from '../core/bus.js';
+import { createSettings } from '../core/settings.js';
+import { createAudioEngine } from '../audio/engine.js';
+import { createPipeline } from '../render/pipeline.js';
+import { solveZero, trajectory } from '../ballistics/solver.js';
+import { createGunsmith } from './gunsmith.js';
+await document.fonts.ready; const Q = new URLSearchParams(location.search), canvas = document.getElementById('view'), bus = createBus();
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true }); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.info.autoReset = false;
+const ctx = window.G = { THREE, renderer, canvas, bus, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(72, 1, 0.02, 3200), settings: createSettings(bus), state: 'gunsmith', test: true, manual: true, ballistics: { solveZero, trajectory }, timeScale: 1 };
+ctx.setState = (s) => { ctx.state = s; ctx.log = [...(ctx.log ?? []), s]; }; ctx.handling = { equip: async (id) => { ctx.log = [...(ctx.log ?? []), 'equip:' + id]; } };
+ctx.audio = createAudioEngine(ctx); ctx.pipeline = createPipeline(ctx); const size = () => { ctx.camera.aspect = innerWidth / innerHeight; ctx.pipeline.setSize(innerWidth, innerHeight); bus.emit('resize', { w: innerWidth, h: innerHeight }); }; addEventListener('resize', size); size();
+const g = ctx.gunsmith = createGunsmith(ctx, document.getElementById('gunsmith')), id = Q.get('weapon') || 'm4a1', p = {}; for (const kv of (Q.get('set') || '').split(',')) { const [k, v] = kv.split(':'); if (v) p[k] = k === 'wear' ? +v : v; } ctx.settings.setLoadout(id, p);
+ctx.step = (n = 1, dt = 1 / 60) => { for (let i = 0; i < n; i++) g.update(dt); renderer.info.reset(); ctx.pipeline.render(dt); };
+const t0 = performance.now(); g.open(id); const t1 = performance.now(); await g.ready; ctx.times = [Math.round(t1 - t0), g.stage.buildMs]; g.stage.still = true; if (Q.get('mode')) g.setMode(Q.get('mode')); if (Q.get('slot')) g.choose(Q.get('slot'), true); ctx.step(1); for (const k of ['yaw', 'pitch', 'zoom']) if (Q.has(k)) g.stage.goal[k] = +Q.get(k);
+if (Q.get('mode') === 'cycle') { ctx.step(Math.round(60 * (+(Q.get('t') ?? 1.9) + 4.4))); } else ctx.step(260);
+console.info(`[gunsmith] open ${ctx.times[0]} ms, build ${ctx.times[1]} ms, calls ${renderer.info.render.calls}, tris ${renderer.info.render.triangles}`);
+if (Q.has('live')) { ctx.manual = false; g.stage.still = false; let l = performance.now(); const f = (n) => { requestAnimationFrame(f); const d = Math.min(0.05, (n - l) / 1000); l = n; ctx.step(1, d); }; requestAnimationFrame(f); }
+window.__ready = true;
+</script></body></html>

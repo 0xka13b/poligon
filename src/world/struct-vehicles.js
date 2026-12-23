@@ -1,0 +1,74 @@
+// Parked vehicles, generic designs. Local +X is the front, y=0 the ground.
+import * as THREE from 'three';
+import { box, cyl, lathe, ext, surf, rod, join, xf, R } from './struct-kit.js';
+import { tyre, jerrycan, PAINT } from './struct-props.js';
+import { fbm2 } from '../core/math.js';
+const arc = (cx, cy, r, a0, a1, n = 9) => Array.from({ length: n + 1 }, (_, i) => { const a = (a0 + (a1 - a0) * i / n) * Math.PI / 180; return [cx + Math.cos(a) * r, cy + Math.sin(a) * r]; });
+function wheel(p, x, z, r, w, steer = 0, rim = PAINT.olive) {
+  const s = Math.sign(z), q = p.sub(x, r * 0.985, z, steer, 0, 0).sub(0, 0, 0, 0, 90, R() * 360); tyre(q, r, w, r > 0.5 ? 20 : 24);
+  const b = r * 0.565, o = s * w; q.tint(rim).geo('metalPainted', lathe([[-w * 0.38, b * 0.98], [-w * 0.3, b * 0.9], [w * 0.3, b * 0.9], [w * 0.38, b * 0.98], [w * 0.4, b * 1.02], [w * 0.4, b * 0.98], [w * 0.28, b * 0.86], [w * 0.05, b * 0.8], [w * 0.1, b * 0.5], [w * 0.2, b * 0.42], [w * 0.2, 0]].map(([y, rr]) => [y, rr]), 24), 0, 0, 0, s < 0 ? 180 : 0);
+  for (let i = 0; i < 8; i++) { const a = i / 8 * 6.283; q.cyl('metalBare', 0.013, 0.025, Math.cos(a) * b * 0.45, s * w * 0.2, Math.sin(a) * b * 0.45, { seg: 6 }); } q.tint(rim).cyl('metalPainted', b * 0.24, 0.07, 0, s * w * 0.24, 0, { ch: 0.012, seg: 12 });
+}
+function headlight(p, x, y, z, r) { p.tint('#33362b').geo('metalPainted', lathe([[-0.07, r * 0.7], [0, r * 1.12], [0.02, r * 1.12], [0.022, r]], 20), x, y, z, 0, 0, -90); p.tint('#c9cbc4').geo('metalBare', lathe([[0, r], [0.012, r * 0.7], [0.018, 0]], 20), x + 0.018, y, z, 0, 0, -90); p.tint('#3f423c').box('paint', 0.008, 0.012, r * 1.9, x + 0.034, y, z); }
+const mirror = (p0, x0, y0, z0, k = 1) => { const p = p0.sub(x0, y0, z0), x = 0, y = 0, z = 0, s = Math.sign(z0) * k; p.pipe('gunmetal', [[x, y - 0.12, z], [x + 0.05, y - 0.05, z + s * 0.2], [x + 0.05, y + 0.2, z + s * 0.2], [x, y + 0.24, z]], 0.009); p.box('rubber', 0.035, 0.3 * k * k, 0.17 * k, x + 0.05, y + 0.07, z + s * 0.22, 0.012); p.box('lens', 0.004, 0.27 * k * k, 0.14 * k, x + 0.031, y + 0.07, z + s * 0.22); };
+
+/** 6x6 cargo truck with a bonnet and a canvas tilt: 7.5 x 2.5 x 3.0 m */
+export function truck(p, A, { tilt = true, v = 0, body = '#97917d' } = {}) {
+  const c = p.tint(body), dk = p.tint('#55574c'), W = 2.4;
+  for (const z of [-0.42, 0.42]) dk.box('metalPainted', 7.0, 0.22, 0.08, -0.15, 0.92, z, 0.008); for (const x of [-3.5, -2, -0.5, 1, 2.6]) dk.box('metalPainted', 0.1, 0.16, 0.8, x, 0.92, 0, 0.006);
+  for (const x of [2.55, -1.35, -2.75]) { dk.cyl('metalPainted', 0.07, 1.7, x, 0.6, 0, { rot: [90, 0, 0] }); dk.geo('metalPainted', new THREE.SphereGeometry(0.22, 14, 10), x, 0.6, 0.05); for (const s of [-1, 1]) wheel(p, x, s * 0.98, 0.6, 0.38, x > 0 ? 9 : 0, body); }
+  for (const s of [-1, 1]) for (let k = 0; k < 5; k++) dk.box('metalPainted', 1.5 - k * 0.24, 0.018, 0.09, 2.55, 0.78 + k * -0.02 + 0.06, s * 0.55, 0.002);
+  // bonnet, grille, bumper
+  c.geo('metalPainted', ext([[1.7, 1.0, 0.02], [3.42, 1.0, 0.02], [3.42, 1.72, 0.09], [1.7, 1.94, 0.03]], 1.28, { b: 0.05 })); c.box('metalPainted', 1.5, 0.02, 0.05, 2.5, 1.86, 0, 0.004, [0, 0, -7.2]); for (const s of [-1, 1]) for (let k = 0; k < 6; k++) p.tint('#2c2e27').box('paint', 0.035, 0.26, 0.012, 2.1 + k * 0.075, 1.5, s * 0.642, 0.003, [0, 0, 14]);
+  p.tint('#1b1c18').box('paint', 0.02, 0.56, 1.06, 3.425, 1.36, 0); for (let k = 0; k < 9; k++) c.box('metalPainted', 0.03, 0.58, 0.05, 3.44, 1.36, -0.48 + k * 0.12, 0.008); c.box('metalPainted', 0.04, 0.05, 1.16, 3.44, 1.66, 0, 0.01); c.box('metalPainted', 0.04, 0.05, 1.16, 3.44, 1.06, 0, 0.01);
+  dk.geo('metalPainted', ext([[-0.06, -0.13, 0.03], [0.06, -0.13, 0.03], [0.06, 0.13, 0.03], [-0.06, 0.13, 0.03]], 2.46, { b: 0.012 }), 3.72, 0.86, 0); for (const s of [-1, 1]) { dk.box('metalPainted', 0.4, 0.12, 0.07, 3.5, 0.88, s * 0.42, 0.005); p.pipe('rust', [[3.77, 0.92, s * 0.6 - 0.05], [3.86, 0.92, s * 0.6 - 0.03], [3.86, 0.92, s * 0.6 + 0.03], [3.77, 0.92, s * 0.6 + 0.05]], 0.014); p.label('stencil', A.haz, 0.5, 0.2, 3.7815, 0.86, s * 0.95, [0, 90, 0]); }
+  p.label('sign', A.num[v % 3], 0.52, 0.12, 3.784, 0.86, 0, [0, 90, 0]);
+  // fenders: thick arched strips
+  for (const s of [-1, 1]) {
+    const out = [...arc(2.55, 0.62, 0.86, 8, 172, 12)], inn = [...arc(2.55, 0.62, 0.82, 172, 8, 12)]; c.geo('metalPainted', ext([[3.62, 0.98], [3.62, 1.1, 0.05], [3.3, 1.42, 0.12], [2.05, 1.48, 0.2], [1.62, 0.92], [1.62, 0.8], [1.72, 0.8], ...arc(2.55, 0.62, 0.78, 165, 25, 10)], 0.52, { b: 0.025 }), 0, 0, s * 0.94);
+    headlight(p, 3.56, 1.24, s * 0.92, 0.1); p.tint('#a8601c').cyl('paint', 0.04, 0.05, 3.4, 1.47, s * 1.08, { ch: 0.012 }); c.box('metalPainted', 0.75, 0.04, 0.38, 1.24, 0.72, s * 1.06, 0.006); dk.box('metalPainted', 0.04, 0.35, 0.3, 1.24, 0.9, s * 0.95, 0.004);
+  }
+  // cab: tub below the belt line, pillars and roof above
+  c.geo('metalPainted', ext([[0.52, 1.0, 0.02], [1.78, 1.0, 0.02], [1.78, 1.9, 0.02], [0.52, 1.9, 0.02]], 2.06, { b: 0.03 })); p.tint('#24251f').box('paint', 1.16, 0.012, 1.94, 1.15, 1.906, 0);
+  const side = [[0.52, 1.88], [1.76, 1.88], [1.56, 2.6, 0.05], [0.52, 2.6, 0.05]], win = [[0.72, 1.95, 0.04], [1.6, 1.95, 0.03], [1.45, 2.47, 0.05], [0.72, 2.47, 0.05]];
+  for (const s of [-1, 1]) { c.geo('metalPainted', ext(side, 0.045, { b: 0.006, holes: [win] }), 0, 0, s * 0.985); p.geo('glass', ext(win, 0.005), 0, 0, s * 0.985); c.box('metalPainted', 0.05, 0.86, 0.012, 0.64, 1.42, s * 1.034, 0.004); p.tint('#26271f').box('paint', 0.006, 0.86, 0.004, 1.62, 1.42, s * 1.033); p.tint('#26271f').box('paint', 0.96, 0.006, 0.004, 1.14, 1.03, s * 1.033); p.box('gunmetal', 0.12, 0.022, 0.03, 0.78, 1.72, s * 1.048, 0.006); p.label('stencil', A.truck[v % 3], 0.42, 0.21, 1.16, 1.48, s * 1.032, [0, s > 0 ? 0 : 180, 0]); mirror(p, 1.62, 2.1, s * 1.01); p.box('gunmetal', 0.02, 0.02, 0.05, 1.7, 1.3, s * 1.04); }
+  c.geo('metalPainted', ext([[0.44, 2.56], [1.62, 2.56], [1.6, 2.64, 0.05], [1.4, 2.73, 0.1], [0.62, 2.73, 0.1], [0.44, 2.66, 0.05]], 2.1, { b: 0.03 })); c.box('metalPainted', 0.04, 0.72, 1.96, 0.54, 2.24, 0, 0.004); p.box('lens', 0.006, 0.28, 0.7, 0.516, 2.3, 0);
+  for (const z of [-0.965, 0, 0.965]) c.rod('metalPainted', [1.76, 1.9, z], [1.57, 2.58, z], z ? 0.03 : 0.02, 8); p.geo('glass', box(0.006, 0.68, 1.9), 1.665, 2.24, 0, 0, 0, 15.6); for (const s of [-0.48, 0.48]) p.rod('gunmetal', [1.79, 1.93, s], [1.7, 2.22, s + 0.2], 0.006);
+  for (const z of [-0.5, 0.45]) { p.tint('#8a8a80').box('canvas', 0.42, 0.14, 0.62, 0.86, 1.98, z, 0.04); p.tint('#8a8a80').box('canvas', 0.12, 0.5, 0.6, 0.68, 2.24, z, 0.04); } p.geo('rubber', new THREE.TorusGeometry(0.22, 0.014, 6, 24), 1.42, 2.08, -0.5, 0, 90, 0); // wheel
+  p.pipe('rust', [[0.36, 0.9, 0.86], [0.36, 2.5, 0.86], [0.24, 2.74, 0.86]], 0.05, { rad: 10 }); dk.cyl('metalPainted', 0.085, 0.8, 0.36, 1.6, 0.86, { ch: 0.02 });
+  // tanks, spare, steps
+  dk.cyl('metalPainted', 0.29, 1.0, -0.05, 0.78, 0.92, { rot: [0, 0, 90], ch: 0.03, seg: 20 }); for (const x of [-0.35, 0.25]) p.geo('rubber', lathe([[-0.02, 0.295], [0.02, 0.295]], 20), x, 0.78, 0.92, 0, 0, 90); dk.box('metalPainted', 0.7, 0.42, 0.42, 0.0, 0.76, -0.94, 0.01);
+  /* cargo body */
+  const bx = -1.7, bl = 3.9; c.box('metalPainted', bl, 0.1, W, bx, 1.2, 0, 0.008); p.vary(0.1).box('planks', bl - 0.1, 0.04, W - 0.12, bx, 1.27, 0);
+  for (const s of [-1, 1]) { for (let k = 0; k < 4; k++) p.tint('#9b9f80').vary(0.08).box('planks', bl, 0.145, 0.03, bx, 1.33 + k * 0.152, s * (W / 2 - 0.02), 0.004); for (let k = 0; k < 6; k++) c.box('metalPainted', 0.06, 0.62, 0.02, bx - bl / 2 + 0.12 + k * (bl - 0.24) / 5, 1.55, s * (W / 2 + 0.002), 0.004); }
+  for (const x of [bx - bl / 2, bx + bl / 2]) for (let k = 0; k < (tilt || x > bx ? 4 : 4); k++) p.tint('#9b9f80').vary(0.08).box('planks', 0.03, 0.145, W - 0.06, x, 1.33 + k * 0.152, 0, 0.004);
+  for (const s of [-1, 1]) { p.tint('#7a1d14').box('paint', 0.03, 0.1, 0.24, bx - bl / 2 - 0.02, 1.08, s * 0.95, 0.006); p.box('rubber', 0.012, 0.42, 0.5, -3.4, 0.62, s * 0.98); }
+  const HT = 2.92, hoops = 5, sec = (x) => { const o = []; for (let i = 0; i <= 14; i++) { const t = i / 14 * 2 - 1, k = Math.pow(1 - Math.pow(Math.abs(t), 5), 0.32); o.push([x, 1.9 + (HT - 1.9) * k, t * (W / 2 - 0.02)]); } return o; };
+  if (tilt) {
+    p.tint('#a4a68c').geo('canvas', surf((u, v2) => { const x = bx - bl / 2 - 0.04 + u * (bl + 0.08), t = v2 * 2 - 1, at = Math.abs(t), k = Math.pow(1 - Math.pow(at, 5), 0.32), sg = Math.abs(Math.sin(u * Math.PI * (hoops - 1))), low = at > 0.985; const y = low ? 1.62 : 1.9 + (HT - 1.9) * k - 0.035 * sg * k, wob = 0.015 * fbm2(u * 9, v2 * 6, 3, 8) - 0.028 * sg * (1 - k); return [x, y, -t * (W / 2 + 0.03) * (1 + wob)]; }, 40, 26, bl, 4.4));
+    p.tint('#97997f').geo('canvas', surf((u, v2) => { const t = u * 2 - 1, k = Math.pow(1 - Math.pow(Math.min(Math.abs(t), 0.98), 5), 0.32), top = 1.9 + (HT - 0.02 - 1.9) * k; return [bx - bl / 2 - 0.035 - 0.03 * Math.sin(v2 * 3) * (0.5 + 0.5 * Math.sin(u * 21)), 1.62 + (top - 1.62) * v2, -t * (W / 2)]; }, 22, 5, W, 1.3), 0, 0, 0, 0, 0, 0); p.tint('#97997f').geo('canvas', surf((u, v2) => { const t = u * 2 - 1, k = Math.pow(1 - Math.pow(Math.min(Math.abs(t), 0.98), 5), 0.32), top = 1.9 + (HT - 0.02 - 1.9) * k; return [bx + bl / 2 + 0.03, 1.62 + (top - 1.62) * v2, t * (W / 2)]; }, 22, 3, W, 1.3));
+    for (const s of [-1, 1]) for (let k = 0; k < 11; k++) { const x = bx - bl / 2 + 0.15 + k * (bl - 0.3) / 10; p.rod('canvas', [x, 1.64, s * (W / 2 + 0.035)], [x + 0.03, 1.36, s * (W / 2 + 0.015)], 0.005, 4); }
+  } else for (let k = 0; k < hoops; k++) { const P = sec(bx - bl / 2 + 0.06 + k * (bl - 0.12) / (hoops - 1)); c.pipe('metalPainted', P, 0.016, { rad: 6 }); }
+  p.collide(4.0, 2.9, 2.5, bx, 1.45, 0); p.collide(3.3, 2.7, 2.3, 2.0, 1.35, 0); p.contact(8.3, 3.4, 0.05, 0);
+}
+/** Light 4x4, soft top: 4.0 x 1.75 x 1.95 m */
+export function jeep(p, A, { v = 0, top = true, body = '#8f8975' } = {}) {
+  const c = p.tint(body), dk = p.tint('#4a4c42'), W = 1.6, fx = 1.22, rx = -1.12, r = 0.385;
+  for (const x of [fx, rx]) { dk.cyl('metalPainted', 0.045, 1.3, x, r, 0, { rot: [90, 0, 0] }); dk.geo('metalPainted', new THREE.SphereGeometry(0.14, 12, 8), x, r, 0.12); for (const s of [-1, 1]) wheel(p, x, s * 0.72, r, 0.225, x > 0 ? -14 : 0, body); } for (const z of [-0.36, 0.36]) dk.box('metalPainted', 3.7, 0.11, 0.06, 0, 0.5, z, 0.005);
+  // tub: one profile with both wheel openings
+  c.geo('metalPainted', ext([[-1.86, 0.62, 0.02], ...arc(rx, 0.4, 0.46, 152, 28, 10), [-0.5, 0.5, 0.03], [0.58, 0.5, 0.03], [0.68, 0.62], [0.72, 1.02, 0.02], [0.72, 1.12, 0.03], [-1.88, 1.12, 0.04]], W, { b: 0.022 }));
+  c.geo('metalPainted', ext([[0.66, 0.62], [1.92, 0.62, 0.02], [1.92, 1.02, 0.07], [0.66, 1.16, 0.02]], 1.06, { b: 0.035 })); c.box('metalPainted', 1.15, 0.012, 0.42, 1.28, 1.095, 0, 0.005, [0, 0, -6.4]);
+  for (const s of [-1, 1]) { c.geo('metalPainted', ext([[0.66, 0.5], [0.7, 0.92, 0.05], [0.86, 0.98, 0.08], [1.72, 0.96, 0.1], [1.96, 0.84, 0.05], [1.96, 0.74], ...arc(fx, 0.4, 0.47, 34, 156, 10).slice(0, 11)], 0.31, { b: 0.018 }), 0, 0, s * 0.665); headlight(p, 1.93, 0.86, s * 0.415, 0.082); p.tint('#a8601c').cyl('paint', 0.03, 0.03, 1.86, 0.9, s * 0.68, { rot: [0, 0, 90], ch: 0.008 });
+    p.tint('#26271f').geo('paint', join([xf(box(0.006, 0.56, 0.004), [0.6, 0.84, 0]), xf(box(0.006, 0.56, 0.004), [-0.12, 0.84, 0]), xf(box(0.006, 0.5, 0.004), [-0.2, 0.84, 0])]), 0, 0, s * (W / 2 + 0.001)); p.box('gunmetal', 0.09, 0.018, 0.025, -0.02, 1.0, s * (W / 2 + 0.012), 0.005); p.label('stencil', A.truck[v % 3], 0.3, 0.15, 0.26, 0.84, s * (W / 2 + 0.002), [0, s > 0 ? 0 : 180, 0]); mirror(p, 0.66, 1.26, s * 0.82, 0.8); c.box('metalPainted', 0.9, 0.03, 0.14, 0.15, 0.46, s * 0.8, 0.006); }
+  p.tint('#191a16').box('paint', 0.01, 0.3, 0.6, 1.923, 0.84, 0); for (let k = 0; k < 8; k++) c.box('metalPainted', 0.02, 0.3, 0.032, 1.932, 0.84, -0.28 + k * 0.08, 0.006); dk.box('metalPainted', 0.07, 0.13, 1.66, 2.06, 0.56, 0, 0.012); dk.box('metalPainted', 0.07, 0.11, 1.5, -1.96, 0.56, 0, 0.012); for (const s of [-0.4, 0.4]) { dk.box('metalPainted', 0.16, 0.07, 0.05, 1.98, 0.55, s); p.pipe('rust', [[2.09, 0.6, s - 0.04], [2.16, 0.6, s - 0.03], [2.16, 0.6, s + 0.03], [2.09, 0.6, s + 0.04]], 0.01); } p.label('sign', A.num[(v + 1) % 3], 0.46, 0.106, 2.0965, 0.56, 0, [0, 90, 0]);
+  // interior, screen
+  p.tint('#1c1d18').box('paint', 2.3, 0.01, 1.46, -0.6, 1.125, 0); for (const z of [-0.36, 0.36]) { p.tint('#77776a').box('canvas', 0.46, 0.13, 0.5, -0.1, 1.17, z, 0.04); p.tint('#77776a').box('canvas', 0.12, 0.46, 0.48, -0.34, 1.4, z, 0.04, [0, 0, 8]); } p.tint('#77776a').box('canvas', 0.42, 0.13, 1.2, -1.1, 1.17, 0, 0.04); p.tint('#77776a').box('canvas', 0.12, 0.42, 1.2, -1.32, 1.38, 0, 0.04, [0, 0, 8]); p.geo('rubber', new THREE.TorusGeometry(0.2, 0.012, 6, 22), 0.36, 1.3, -0.36, 0, 90, 0); c.box('metalPainted', 0.16, 0.12, 1.5, 0.62, 1.16, 0, 0.02);
+  const ws = p.sub(0.68, 1.14, 0, 0, 0, 14), wc = ws.tint(body); for (const z of [-0.74, 0, 0.74]) wc.box('metalPainted', 0.035, 0.52, z ? 0.045 : 0.03, 0, 0.26, z, 0.006); for (const y of [0.02, 0.5]) wc.box('metalPainted', 0.035, 0.05, 1.52, 0, y, 0, 0.008); ws.box('glass', 0.005, 0.46, 1.46, 0, 0.26, 0); for (const s of [-0.36, 0.36]) ws.rod('gunmetal', [0.025, 0.05, s], [0.025, 0.3, s + 0.16], 0.005);
+  if (top) {
+    const pr = [[0.56, 1.62], [0.4, 1.86], [-0.3, 1.93], [-1.0, 1.92], [-1.72, 1.84], [-1.9, 1.5], [-1.9, 1.08]], at = (u) => { const f = u * (pr.length - 1), i = Math.min(pr.length - 2, Math.floor(f)), k = f - i; return [pr[i][0] + (pr[i + 1][0] - pr[i][0]) * k, pr[i][1] + (pr[i + 1][1] - pr[i][1]) * k]; };
+    p.tint('#8d9078').geo('canvas', surf((u, v2) => { const [x, y] = at(u), t = v2 * 2 - 1; return [x, y - 0.05 * Math.pow(Math.abs(t), 4) - 0.015 * Math.abs(Math.sin(u * 14)) * (1 - t * t), t * 0.79]; }, 30, 14, 3.0, 1.6));
+    for (const s of [-1, 1]) { const q = p.tint('#868970'); q.geo('canvas', surf((u, v2) => { const x = -1.9 + u * 2.42, yt = u > 0.96 ? 1.66 : 1.86 - 0.02 * Math.cos(u * 6), ytop = x < -1.72 ? 1.5 + (x + 1.9) * 1.9 : x > 0.4 ? 1.86 - (x - 0.4) * 1.5 : yt; return [x, 1.12 + (Math.max(ytop, 1.2) - 1.12) * v2, s * (0.8 + 0.012 * Math.sin(u * 40) * Math.sin(v2 * 3))]; }, 30, 5, 2.42, 0.75)); for (const [x, w] of [[0.12, 0.52], [-0.72, 0.62], [-1.42, 0.4]]) p.box('lens', w, 0.34, 0.004, x, 1.5, s * 0.816, 0.001); }
+  } else for (const x of [-0.45, -1.75]) c.pipe('metalPainted', [[x, 1.1, -0.72], [x, 1.86, -0.68], [x, 1.86, 0.68], [x, 1.1, 0.72]], 0.02, { rad: 8 });
+  const sp = p.sub(-2.0, 1.08, 0.1, 0, 0, 90); tyre(sp, 0.37, 0.21, 22); sp.tint(body).cyl('metalPainted', 0.2, 0.1, 0, 0.02, 0, { ch: 0.03, seg: 18 }); jerrycan(p.sub(-1.98, 0.68, -0.52, 90)); p.rod('gunmetal', [-1.75, 1.12, 0.76], [-1.95, 3.0, 0.86], 0.005, 5);
+  p.collide(4.1, 1.9, 1.75, 0, 0.95, 0); p.contact(4.7, 2.4);
+}
