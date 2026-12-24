@@ -31,6 +31,18 @@ const PRESETS = {
     fog: { base: [0.0062, 0.0086, 0.0135], sun: [0.014, 0.019, 0.028], density: 0.0011, falloff: 1 / 120, exp: 6, near: 10 },
     ground: [0.0022, 0.0025, 0.0032], tree: [0.0012, 0.0016, 0.0022], env: 1.0, exposure: 2.2, lamps: 1, fire: 0.75, smoke: [[0.012, 0.014, 0.019], [0.002, 0.0026, 0.004]], drift: 0.5, breathe: 0, flash: 0.10, roof: 0.6 },
 };
+/**
+ * Another map may bring its own sky: src/maps/bazaar/sky.js exports `desertSky`, every field optional.
+ *   presets  { overcast|golden|dusk|night: partial preset }  laid over PRESETS, one level deep (light, sky, fog are merged by key, arrays replaced); a new name is laid over overcast
+ *   horizon  (ctx, sky) => { u, level, gain, update(dt) } | null   instead of the smoke columns behind the ridge; `u` keeps the uniform names of sky-horizon.js; null: nothing, no flashes
+ *   floods   [[x,y,z],[x,y,z]], lamp [x,y,z]   places for the three existing lamps (lights are never added at runtime); without them they stay dark on that map
+ *   setup    (ctx, env)        once, after the first setTime
+ *   onTime   (name, preset, env)   after every change of the time of day, before the sky is baked into the environment map
+ *   update   (dt, env)         every frame
+ */
+async function loadSky(ctx) { if (ctx.map?.id !== 'bazaar') return null; try { return (await import('../maps/bazaar/sky.js')).desertSky ?? {}; } catch (e) { console.error('[env] desert sky', e); return {}; } }
+const NO_HORIZON = () => { const c = () => ({ value: new THREE.Color() }); return { u: { uFire: { value: 0 }, uWind: { value: 0 }, uSmokeLit: c(), uSmokeDark: c(), uKeySide: { value: new THREE.Vector3() } }, level: 0, gain: 0, update() {} }; };
+const over = (a, b = {}) => { const o = { ...a }; for (const k in b) o[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) ? { ...a[k], ...b[k] } : b[k]; return o; };
 const dirOf = (az, el, out) => out.set(Math.sin(az * DEG) * Math.cos(el * DEG), Math.sin(el * DEG), -Math.cos(az * DEG) * Math.cos(el * DEG));
 
 /** Shadow-only body, so at a low sun the player sees a person holding the gun and not a flying rifle. */
@@ -43,34 +55,36 @@ function createBody(ctx) {
 }
 
 export async function createEnvironment(ctx) {
-  patchShaders();
-  const { scene, settings } = ctx, light = (l) => { l.layers.enable(1); scene.add(l); return l; };
+  patchShaders(); const D = await loadSky(ctx), SKY = D?.presets ? Object.fromEntries([...new Set([...Object.keys(PRESETS), ...Object.keys(D.presets)])].map((k) => [k, over(PRESETS[k] ?? PRESETS.overcast, D.presets[k])])) : PRESETS;
+  const KEY = ctx.map?.timeKey ?? 'time', { scene, settings } = ctx, light = (l) => { l.layers.enable(1); scene.add(l); return l; };
   // Every light exists from the start and stays; presets only change intensity.
   const sun = light(new THREE.DirectionalLight('#fff', 1)); sun.castShadow = true; scene.add(sun.target);
   const line = LAYOUT.firingLine, floods = [-1, 1].map((s) => { const l = light(new THREE.PointLight('#ffd9a8', 0, 90, 1.35)); l.position.set(s * 7.8, 2.5, 3.4); return l; });
   const lamp = light(new THREE.PointLight('#ffb066', 0, 46, 1.6)); lamp.position.set(2, 5.2, 30);
-  let P = PRESETS.overcast; scene.background = null; scene.fog = new THREE.Fog('#889', 50, 2500);
-  const body = createBody(ctx), sky = createSky(ctx), horizon = createHorizon(ctx, sky), shadows = setupCascades(ctx.renderer, sun, ctx.camera, () => body.group), U = sky.u;
+  if (D) { D.floods?.forEach((p, i) => floods[i]?.position.set(...p)); if (D.lamp) lamp.position.set(...D.lamp); }
+  let P = SKY.overcast; scene.background = null; scene.fog = new THREE.Fog('#889', 50, 2500);
+  const body = createBody(ctx), sky = createSky(ctx), horizon = !D || D.horizon === undefined ? createHorizon(ctx, sky) : D.horizon?.(ctx, sky) ?? NO_HORIZON(), shadows = setupCascades(ctx.renderer, sun, ctx.camera, () => body.group), U = sky.u;
   ROOF.set([(line.x[0] + line.x[1]) / 2, (line.z[0] + line.z[1]) / 2 - 0.35, (line.x[1] - line.x[0]) / 2 + 0.35, (line.z[1] - line.z[0]) / 2 + 0.7, 3.0, 0.7, 0.88, 0]);
   // Gun pass only (camera without layer 0): the roof hides the sky (the shed's own materials already darken themselves), and the shooter's own body and head hide
   // part of the hemisphere behind the weapon; without that a black rifle under an overcast sky turns milky grey.
-  let envKeep = 1; scene.onBeforeRender = (_, __, cam) => { const gun = !(cam.layers.mask & 1); ROOF[7] = gun ? 1 : 0; envKeep = scene.environmentIntensity; if (gun) scene.environmentIntensity *= P.gunEnv ?? 1; };
+  let envKeep = 1, open = 1; // open: rough brightness of the open sky, for what a roof leaves of it
+  scene.onBeforeRender = (_, __, cam) => { const gun = !(cam.layers.mask & 1); ROOF[7] = gun && !D ? 1 : 0; envKeep = scene.environmentIntensity; if (gun) scene.environmentIntensity *= (P.gunEnv ?? 1) * (ctx.map?.cover?.gain(ctx.camera.position, open) ?? 1); };
   scene.onAfterRender = () => { scene.environmentIntensity = envKeep; };
 
   const keyDir = new THREE.Vector3(), windDir = new THREE.Vector3(1, 0, 0), ring = Array.from({ length: 16 }, () => new THREE.Vector3()); let ri = 0, skyClock = 0;
   const env = {
-    sun, sunDir: new THREE.Vector3(), preset: '', presets: Object.keys(PRESETS), exposure: 1, isNight: false, fogColor: new THREE.Color(), lampLevel: 0, floods, lamp, sky, horizon, shadows,
+    sun, sunDir: new THREE.Vector3(), preset: '', presets: Object.keys(SKY), exposure: 1, isNight: false, fogColor: new THREE.Color(), lampLevel: 0, floods, lamp, sky, horizon, shadows,
     /** 0..1 brightness of the current flash behind the ridge; see also bus 'horizon:flash' {delay, distance, azimuth, power} */
     get lightning() { return horizon.level; },
     setTime(name) {
-      if (!PRESETS[name]) name = 'overcast'; if (name === env.preset) return; P = PRESETS[name]; env.preset = name; env.exposure = P.exposure; env.isNight = name === 'night'; env.lampLevel = P.lamps;
+      if (!SKY[name]) name = 'overcast'; if (name === env.preset) return; P = SKY[name]; env.preset = name; env.exposure = P.exposure; env.isNight = name === 'night'; env.lampLevel = P.lamps;
       const L = P.light, f = P.fog; dirOf(L.az, L.el, env.sunDir); sun.color.setRGB(...L.color); sun.intensity = L.power; shadows.softness(...L.soft); dirOf(P.sky.az, P.sky.el, U.uSkySun.value); keyDir.copy(U.uSkySun.value); keyDir.y = Math.max(keyDir.y, 0.05); U.uKey.value.copy(keyDir.normalize());
       FOG.set([...f.base, f.density, ...f.sun, f.falloff, ...U.uSkySun.value.toArray(), f.exp, f.near, 0.985, 0, 0]); env.fogColor.setRGB(...f.base); scene.fog.color.copy(env.fogColor);
       U.uTint.value.setRGB(...(P.tint ?? [1, 1, 1])); U.uSky.value = P.skyGain; for (const [k, v] of [['uLit', P.lit], ['uShade', P.shade], ['uGlow', P.glow], ['uCirrus', P.cirrus], ['uGround', P.ground], ['uTree', P.tree]]) U[k].value.setRGB(...v);
       U.uDeckA.value.set(...P.deckA); U.uDeckB.value.set(...P.deckB); U.uPatch.value = P.patch; U.uDisc.value = P.disc ?? 0; U.uStars.value = P.stars ?? 0; U.uMoon.value = P.moon ?? 0;
       horizon.u.uFire.value = P.fire; horizon.u.uSmokeLit.value.setRGB(...P.smoke[0]); horizon.u.uSmokeDark.value.setRGB(...P.smoke[1]); horizon.u.uKeySide.value.set(Math.sign(U.uSkySun.value.x), 0, 0); horizon.gain = P.flash;
-      for (const l of floods) l.intensity = 9 * P.lamps * (name === 'golden' ? 0 : 1); lamp.intensity = name === 'night' || name === 'dusk' ? 14 * P.lamps : 0; ROOF[5] = P.roof;
-      sky.bakeAtmosphere(P.sky.el * DEG, P.atmo[0], P.atmo[2]); sky.bakeEnvironment(); scene.environmentIntensity = P.env; ctx.bus.emit('env:preset', { name, lamps: P.lamps, isNight: env.isNight });
+      for (const l of floods) l.intensity = 9 * P.lamps * (name === 'golden' || (D && !D.floods) ? 0 : 1); lamp.intensity = D && !D.lamp ? 0 : name === 'night' || name === 'dusk' ? 14 * P.lamps : 0; ROOF[5] = P.roof; D?.onTime?.(name, P, env);
+      sky.bakeAtmosphere(P.sky.el * DEG, P.atmo[0], P.atmo[2]); sky.bakeEnvironment(); scene.environmentIntensity = P.env; open = Math.max(0.004, (P.lit[1] * 0.25 + P.shade[1] * 0.75) * P.env); ctx.bus.emit('env:preset', { name, lamps: P.lamps, isNight: env.isNight });
     },
     /** m/s at a world position. Pass `out` to keep the vector: without it a pooled one is returned (valid for the next 15 calls). */
     windAt(pos, t = ctx.time, out = ring[ri++ & 15]) {
@@ -83,10 +97,11 @@ export async function createEnvironment(ctx) {
       skyClock += dt; U.uTime.value = skyClock; const k = (0.0012 + 0.0004 * (settings.data.wind ?? 2)) * P.drift; U.uScroll.value.x -= k * dt; U.uScroll.value.y += k * 0.35 * dt;
       if (P.breathe) sun.intensity = P.light.power * (1 + P.breathe * noise1(skyClock * 0.05, 8) + P.breathe * 0.5 * noise1(skyClock * 0.17, 9));
       horizon.update(dt); env.windAt(null, ctx.time, windDir); horizon.u.uWind.value = lerp(horizon.u.uWind.value, clamp(0.12 + windDir.x * 0.06, -0.6, 0.6), Math.min(1, dt * 0.05));
-      body.update(); const c = ctx.camera; sun.target.position.copy(c.position); sun.position.copy(c.position).addScaledVector(env.sunDir, 100); shadows.update(env.sunDir);
+      D?.update?.(dt, env); body.update(); const c = ctx.camera; sun.target.position.copy(c.position); sun.position.copy(c.position).addScaledVector(env.sunDir, 100); shadows.update(env.sunDir);
     },
   };
-  U.uScroll.value.set(0.21, 0.37); shadows.setQuality(settings.data.quality); env.setTime(settings.data.time); env.update(0);
-  ctx.bus.on('settings:change', ({ key, value }) => { if (key === 'time') env.setTime(value); if (key === 'quality') shadows.setQuality(value); });
+  U.uScroll.value.set(0.21, 0.37); shadows.setQuality(settings.data.quality); env.setTime(settings.data[KEY] ?? ctx.map?.time ?? settings.data.time); D?.setup?.(ctx, env); env.update(0);
+  // a map with its own hours keeps them under its own key; the picture pipeline only listens to 'time'
+  ctx.bus.on('settings:change', ({ key, value }) => { if (key === KEY || key === 'time') env.setTime(value); if (key === KEY && KEY !== 'time') ctx.bus.emit('settings:change', { key: 'time', value }); if (key === 'quality') shadows.setQuality(value); });
   return env;
 }

@@ -19,7 +19,7 @@ const SIZES = Object.keys(PLATES).map(Number).sort((a, b) => a - b), nearest = (
 const UI = { hover: 0.07, click: 0.16, back: 0.14, equip: 0.24, drillStart: 0.3, beep: 0.55, success: 0.3, fail: 0.24 };
 
 export function createFoley(ctx, engine) {
-  const { bus } = ctx, V = createVoices(ctx, engine), A = createAmbience(ctx, engine, V), to = new THREE.Vector3(), q0 = new THREE.Quaternion(); let eq = null, ground = 'concrete', first = true;
+  const { bus } = ctx, V = createVoices(ctx, engine), A = (ctx.map?.createAmbience ?? createAmbience)(ctx, engine, V), to = new THREE.Vector3(), q0 = new THREE.Quaternion(); let eq = null, ground = 'concrete', first = true;
   const play = V.play, at = (p) => p.clone();
 
   engine.onReady((ac) => {

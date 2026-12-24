@@ -2,6 +2,7 @@
 import './ui.css';
 import { Vector3 } from 'three';
 import { el, svg, text, flag, pulse, num, metres } from '../ui/hud-util.js';
+import { MAP_ID, MAPS, mapOfCode, mapLabel, inviteUrl, travel } from '../maps/maps.js';
 import { WEAPONS } from '../data/weapons.js';
 
 const MAX = 8, NICK = 'poligon.nick', TAG_FAR = 60, TAG_COS = Math.cos(4 * Math.PI / 180), HEAD = [1.95, 1.45, 0.75], RESPAWN = 3000;
@@ -46,19 +47,23 @@ export function createNetUi(ctx, net) {
   const lobby = el('nu-lobby', root, 'section'); lobby.setAttribute('aria-label', 'Играть вместе');
   const title = text(el('', lobby, 'h2')), out = el('nu-out', lobby), inside = el('nu-in', lobby);
   const nickIn = field(out, 'Имя'); nickIn.value = nick;
-  const make = btn('nu-btn', out, 'Создать комнату', () => join());
+  // the map of the new room: this one unless chosen otherwise; the other one costs a reload
+  let where = MAP_ID; const maps = el('nu-maps', out, 'fieldset'); el('', maps, 'legend', 'Карта комнаты'); for (const m of Object.values(MAPS)) { const l = el('', maps, 'label'), i = el('', l, 'input'); i.type = 'radio'; i.name = 'nu-map'; i.value = m.id; i.checked = m.id === MAP_ID; i.onchange = () => { snd('click'); where = m.id; }; el('', l, 'span', mapLabel(m.id)); }
+  const make = btn('nu-btn', out, 'Создать комнату', () => { if (where === MAP_ID) join(); else { setNick(nickIn.value); net.create(where).catch(() => {}); } });
   const form = el('nu-join', out, 'form'), codeIn = field(form, 'Код комнаты', 'nu-code'), enter = el('nu-btn', form, 'button', 'Войти');
   const codeBig = text(el('nu-big', inside, 'b')), copy = btn('nu-btn', inside, 'Скопировать ссылку', async () => {
     try { await navigator.clipboard.writeText(link()); copy.textContent = 'Ссылка скопирована'; } catch { copy.textContent = 'Скопируйте адрес страницы'; } clearTimeout(copy.t); copy.t = setTimeout(() => { copy.textContent = 'Скопировать ссылку'; }, 2500);
   });
+  const roomMap = text(el('nu-map', inside, 'p')); roomMap(`Карта: ${mapLabel(MAP_ID)}`);
   const lobbyRows = table(el('nu-list', inside, 'ol')); const quit = btn('nu-btn nu-quit', inside, 'Выйти', () => { net.leave?.(); setHash(''); });
   const stat = el('nu-stat', lobby, 'p'), statT = text(stat), bad = flag(stat, 'bad', false); stat.setAttribute('role', 'status');
-  el('nu-note', lobby, 'p', 'Соединение прямое: браузеры игроков видят IP\u2060-\u2060адреса друг друга.'); el('nu-note', lobby, 'p', 'Мишени и упражнения у каждого свои.');
+  el('nu-note', lobby, 'p', 'Соединение прямое: браузеры игроков видят IP\u2060-\u2060адреса друг друга.');
+  const OWN = MAP_ID === 'range' ? 'Мишени и упражнения у каждого свои.' : 'Безопасных мест на карте нет. Каждый сам за себя.'; el('nu-note', lobby, 'p', OWN);
 
-  const ask = el('nu-ask', root, 'form'); ask.setAttribute('aria-label', 'Приглашение'); el('', ask, 'h2', 'Вас зовут в комнату'); const askCode = text(el('nu-big', ask, 'b')), askNick = field(ask, 'Имя'); askNick.value = nick;
-  const askGo = el('nu-go', ask, 'button', 'Войти в комнату'); btn('nu-later', ask, 'Играть одному', () => dismiss()); el('nu-note', ask, 'p', 'Соединение прямое: браузеры игроков видят IP\u2060-\u2060адреса друг друга. Мишени у каждого свои.');
+  const ask = el('nu-ask', root, 'form'); ask.setAttribute('aria-label', 'Приглашение'); el('', ask, 'h2', 'Вас зовут в комнату'); const askCode = text(el('nu-big', ask, 'b')), askMap = text(el('nu-map', ask, 'p')), askNick = field(ask, 'Имя'); askNick.value = nick;
+  const askGo = el('nu-go', ask, 'button', 'Войти в комнату'); btn('nu-later', ask, 'Играть одному', () => dismiss()); el('nu-note', ask, 'p', 'Соединение прямое: браузеры игроков видят IP\u2060-\u2060адреса друг друга. ' + OWN);
 
-  const link = () => `${location.origin}${location.pathname}#room=${code}`;
+  const link = () => inviteUrl(code);
   const setHash = (c) => { if (hashCode() !== c) history.replaceState(history.state, '', location.pathname + location.search + (c ? `#room=${c}` : '')); };
   const setNick = (v) => { nick = cleanNick(v) || nick; nickIn.value = askNick.value = nick; store.set(nick); if (net.me) net.me.nick = nick; };
   const dismiss = () => { invite = ''; setHash(''); render(); };
@@ -67,13 +72,13 @@ export function createNetUi(ctx, net) {
   codeIn.placeholder = 'ABC234'; codeIn.oninput = () => { const v = cleanCode(codeIn.value); if (v !== codeIn.value) codeIn.value = v; enter.disabled = v.length < 6; }; enter.disabled = true;
   form.onsubmit = (e) => { e.preventDefault(); if (codeIn.value.length === 6) { snd('click'); join(codeIn.value); } }; ask.onsubmit = (e) => { e.preventDefault(); snd('equip'); join(invite); };
   root.addEventListener('contextmenu', (e) => e.stopPropagation()); // the game blocks it everywhere; inputs need «Вставить»
-  addEventListener('hashchange', () => { const c = hashCode(); if (c && c !== code && !net.active) { invite = c; render(); focusAsk(); } });
+  addEventListener('hashchange', () => { const c = hashCode(); if (!c || c === code || net.active) return; if (mapOfCode(c) !== MAP_ID) return travel(mapOfCode(c), { code: c }); { invite = c; render(); focusAsk(); } });
   const focusAsk = () => { if (invite && ctx.state === 'menu') askGo.focus({ preventScroll: true }); };
 
   /** what the player should read right now: a problem wins over the plain count */
   const phase = () => status || (net.active ? (net.peers?.size ? 'connected' : 'waiting') : '');
   function render() {
-    const p = phase(), busy = p === 'connecting', room = net.active || busy; ask.hidden = !invite; lobby.hidden = !!invite; askCode(invite); inside.hidden = !room; out.hidden = room; title(room ? 'Комната' : 'Играть вместе');
+    const p = phase(), busy = p === 'connecting', room = net.active || busy; ask.hidden = !invite; lobby.hidden = !!invite; askCode(invite); askMap(`Карта: ${mapLabel(mapOfCode(invite))}`); inside.hidden = !room; out.hidden = room; title(room ? 'Комната' : 'Играть вместе');
     codeBig(code || '······'); copy.disabled = !code; quit.textContent = busy ? 'Отменить' : 'Выйти'; const n = net.peers?.size ?? 0;
     statT(p === 'connected' ? `На связи ${n + 1} из ${MAX}.` : SAY[p] ?? ''); bad(p in SAY && !busy && p !== 'waiting'); if (room) lobbyRows();
   }
@@ -126,6 +131,8 @@ export function createNetUi(ctx, net) {
   render();
   return {
     root, key,
+    /** what the reload from the other map was for */
+    errand(go) { if (go.join) join(go.join); else if (go.create) join(); },
     update(dt) {
       const play = net.active && ctx.state === 'play'; hudOn(play); const tick = (slow -= dt) <= 0; if (tick) slow = 0.4;
       if (!net.active) return; if (ctx.state === 'menu' && tick) render();

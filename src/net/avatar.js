@@ -31,18 +31,23 @@ export async function warmAvatars(ctx) {
 }
 
 export function createAvatar(ctx, { color = '#b5651d' } = {}) {
-  const ground = ctx.world.groundHeight, M = materials(), src = bodyGeometry(), root = new THREE.Group(); root.name = 'avatar';
+  const ground = ctx.world.groundHeight, M = materials(ctx.map?.cover), src = bodyGeometry(), root = new THREE.Group(); root.name = 'avatar';
   const geo = new THREE.BufferGeometry(); for (const k in src.geometry.attributes) geo.setAttribute(k, k === 'color' ? src.geometry.attributes[k].clone() : src.geometry.attributes[k]); geo.setIndex(src.geometry.index); geo.boundingSphere = src.geometry.boundingSphere;
   const body = new THREE.SkinnedMesh(geo, M.body), skel = new THREE.Skeleton(Array.from({ length: BONES }, () => new THREE.Bone())); skel.computeBoneTexture(); skel.update = () => {}; // matrices are written by setPose
   body.bindMode = THREE.DetachedBindMode; body.bind(skel, new THREE.Matrix4()); body.boundingSphere = geo.boundingSphere; body.castShadow = body.receiveShadow = true;
   const gun = new THREE.Mesh(gunGeometry('m4a1'), M.gun); gun.castShadow = gun.receiveShadow = true; const spark = new THREE.Sprite(glares().light); spark.visible = false; root.add(body, gun, spark); ctx.scene.add(root);
   const hitMat = M.body, hitboxes = HIT.map((h) => { const m = new THREE.Mesh(h.geometry, hitMat); m.userData.zone = h.zone; m.userData.part = h.part; m.userData.bone = h.bone; m.layers.set(HIT_LAYER); m.matrixAutoUpdate = m.matrixWorldAutoUpdate = false; m.name = 'hitbox'; root.add(m); return m; }); // on a layer no camera draws; rays test all layers
 
-  let id = 'm4a1', gd = GUNS.m4a1, first = true, bodyYaw = 0, crouch = 0, prone = 0, air = 0, vault = 0, sprint = 0, ads = 0, reload = 0, reloadT = 0, away = 0, move = 0, phase = 0, speed = 0, vx = 0, vz = 0, time = 0, recoil = 0, pump = 1, flP = 0, flR = 0, turn = 0, lx = 0, lz = 0, base = 0, baseX = 0, baseY = 0, baseZ = 0, tail = 0, tailX = 1e9, tailZ = 0;
+  let id = 'm4a1', gd = GUNS.m4a1, first = true, bodyYaw = 0, crouch = 0, prone = 0, air = 0, vault = 0, sprint = 0, ads = 0, reload = 0, reloadT = 0, away = 0, move = 0, phase = 0, speed = 0, vx = 0, vz = 0, time = 0, recoil = 0, pump = 1, flP = 0, flR = 0, turn = 0, lx = 0, lz = 0, base = 0, baseX = 0, baseY = 0, baseZ = 0, tail = 0, tailX = 1e9, tailZ = 0, bed = 0;
   let dead = false, sawDead = false, grace = 0, dt0 = 0, fallYaw = 0, twist = 0; const fall = V(), axis = V(), gp0 = V(), gq0 = Q(), gq1 = Q(), slope = { hip: 0, head: 0, foot: 0 };
   const feet = [0, 1].map(() => ({ x: 0, y: 0, z: 0, yaw: 0, u: -1, sx: 0, sy: 0, sz: 0, syaw: 0, ty: 0, lift: 0, pitch: 0 }));
   const pos = root.position; let onTerrain = true;
   const rel = (x, z) => (onTerrain ? clamp(ground(x, z) - pos.y, -0.6, 0.6) : 0);
+
+  /** A standing foot over the edge of a stair rests on the step the body is on; on a slope the middle is half way down. */
+  const stairs = !!ctx.map?.plan, rest = (x, z) => { const r = rel(x, z); if (!stairs || r > -0.1) return r; return Math.abs(rel((x + pos.x) / 2, (z + pos.z) / 2) - r / 2) > -0.25 * r ? -0.05 : r; };
+  /** how far a lying body must rise for nothing of it to sink into steps */
+  function bedding(sy, cy) { let m = 0; for (let i = 0; i < 6; i++) { const s = i * 0.26; for (let k = -1; k < 2; k += 2) m = Math.max(m, rel(pos.x + sy * s + cy * 0.2 * k, pos.z + cy * s - sy * 0.2 * k) - tail * s / 1.3); } return Math.min(m, 0.32); }
 
   // ---------------------------------------------------------------- bones
   function put(i, x, y, z, p) { // basis columns + joint position
@@ -69,13 +74,13 @@ export function createAvatar(ctx, { color = '#b5651d' } = {}) {
         if (p < duty) { if (f.u >= 0) { f.u = -1; f.y = rel(f.x, f.z); } f.lift = 0; f.pitch = 0.62 * k * smooth((p / duty - 0.55) / 0.45); continue; }
         const u = (p - duty) / (1 - duty); if (f.u < 0) start(); f.u = u; const T = (1 - u) * (1 - duty) / freq + 0.42 * duty / freq; land.set(home.x + vx * T, 0, home.z + vz * T); f.lift = (0.05 + 0.055 * k + 0.16 * run) * Math.sin(PI * u ** 0.75); f.pitch = lerp(0.62 * k + 0.7 * run * Math.sin(PI * Math.min(1, u * 1.3)), -0.28 * k, smooth(u));
       } else {
-        if (f.u < 0) { const e = Math.hypot(home.x - f.x, home.z - f.z), g = Math.abs(wrap(yaw - f.yaw)); f.lift = damp(f.lift, 0, 20, dt); f.pitch = damp(f.pitch, s > 0 ? 0.95 * smooth((crouch - 0.6) / 0.4) : 0, 12, dt); if ((e > 0.12 || g > 0.45) && feet[1 - i].u < 0 && prone < 0.5) start(); else continue; }
-        f.u += dt / 0.3; f.lift = 0.06 * Math.sin(PI * clamp(f.u)); f.pitch = damp(f.pitch, 0.1, 10, dt); land.copy(home); if (f.u >= 1) { f.u = -1; f.x = land.x; f.z = land.z; f.yaw = yaw; f.y = rel(f.x, f.z); f.lift = 0; continue; }
+        if (f.u < 0) { if (stairs) f.y = rest(f.x, f.z); const e = Math.hypot(home.x - f.x, home.z - f.z), g = Math.abs(wrap(yaw - f.yaw)); f.lift = damp(f.lift, 0, 20, dt); f.pitch = damp(f.pitch, s > 0 ? 0.95 * smooth((crouch - 0.6) / 0.4) : 0, 12, dt); if ((e > 0.12 || g > 0.45) && feet[1 - i].u < 0 && prone < 0.5) start(); else continue; }
+        f.u += dt / 0.3; f.lift = 0.06 * Math.sin(PI * clamp(f.u)); f.pitch = damp(f.pitch, 0.1, 10, dt); land.copy(home); if (f.u >= 1) { f.u = -1; f.x = land.x; f.z = land.z; f.yaw = yaw; f.y = rest(f.x, f.z); f.lift = 0; continue; }
       }
       if (f.ty > 1e8) f.ty = rel(land.x, land.z); const e = smooth(f.u); f.x = lerp(f.sx, land.x, e); f.z = lerp(f.sz, land.z, e); f.y = lerp(f.sy, f.ty, e); f.yaw = f.syaw + wrap(yaw - f.syaw) * e;
     }
   }
-  const plant = () => { for (let i = 0; i < 2; i++) { const f = feet[i], s = i ? -1 : 1, x = s * 0.12, z = s * 0.12; f.x = pos.x + x * Math.cos(bodyYaw) + z * Math.sin(bodyYaw); f.z = pos.z - x * Math.sin(bodyYaw) + z * Math.cos(bodyYaw); f.y = rel(f.x, f.z); f.yaw = bodyYaw; f.u = -1; f.lift = f.pitch = 0; } };
+  const plant = () => { for (let i = 0; i < 2; i++) { const f = feet[i], s = i ? -1 : 1, x = s * 0.12, z = s * 0.12; f.x = pos.x + x * Math.cos(bodyYaw) + z * Math.sin(bodyYaw); f.z = pos.z - x * Math.sin(bodyYaw) + z * Math.cos(bodyYaw); f.y = rest(f.x, f.z); f.yaw = bodyYaw; f.u = -1; f.lift = f.pitch = 0; } };
 
   function setPose(p, dt) {
     dt = clamp(dt || 0, 0, 0.1); time += dt; const inv = dt > 1e-4 ? 1 / dt : 0, dx = p.x - lx, dz = p.z - lz, jump = first || dx * dx + dz * dz > 6; lx = p.x; lz = p.z; pos.set(p.x, p.y, p.z);
@@ -94,7 +99,7 @@ export function createAvatar(ctx, { color = '#b5651d' } = {}) {
 
     const run = clamp((speed - 2) / 3) * move, w2 = 2 * PI * phase, bob = move * lerp(0.016, -0.038, run) * Math.cos(2 * w2 - 2 * PI * duty), sway = Math.cos(w2 - PI * duty), lean = clamp(p.lean || 0, -1, 1) * (1 - prone * 0.8), breath = Math.sin(time * 1.7), pitch = clamp(p.pitch || 0, -1.5, 1.5) * (1 - away) - 0.45 * away;
     qYaw.setFromAxisAngle(RY, bodyYaw); qAim.setFromAxisAngle(RY, yaw).multiply(qa.setFromAxisAngle(RX, pitch)); const cy = Math.cos(yaw), sy = Math.sin(yaw);
-    if (inv && Math.hypot(p.x - tailX, p.z - tailZ) > 0.12 && prone > 0.01) { tailX = p.x; tailZ = p.z; tail = rel(p.x + sy * 1.3, p.z + cy * 1.3); }
+    if (inv && Math.hypot(p.x - tailX, p.z - tailZ) > 0.12 && prone > 0.01) { tailX = p.x; tailZ = p.z; tail = rel(p.x + sy * 1.3, p.z + cy * 1.3); bed = stairs ? bedding(sy, cy) : 0; }
 
     // ---- torso chain
     const hipY = lerp(0.948 - 0.045 * run, 0.50 + 0.16 * move, crouch) + bob - 0.05 * Math.abs(lean) + 0.02 * air; H.set(lean * 0.10 + 0.018 * sway * move * (1 - run), 0, lerp(0.03, 0.10, crouch) + 0.05 * run); H.set(H.x * cy + H.z * sy, hipY, -H.x * sy + H.z * cy);
@@ -102,7 +107,7 @@ export function createAvatar(ctx, { color = '#b5651d' } = {}) {
     const proneH = 0.62, chestPitch = -0.10 - 0.10 * ads - 0.24 * run - 0.13 * sprint - 0.33 * crouch - 0.25 * vault + 0.42 * clamp(pitch, -0.9, 0.8) + 0.010 * breath + flP + 0.05 * recoil * gd.kick, roll = -0.27 * lean + flR;
     qHip.copy(qYaw).multiply(qa.setFromAxisAngle(RY, move * 0.13 * Math.sin(w2 - PI * duty) * (1 + run))).multiply(qa.setFromAxisAngle(RX, -0.05 - 0.16 * run - 0.22 * crouch - 0.3 * vault)).multiply(qa.setFromAxisAngle(RZ, -0.10 * lean));
     qChest.setFromAxisAngle(RY, yaw + blade * (1 - 0.5 * sprint)).multiply(qa.setFromAxisAngle(RZ, roll)).multiply(qa.setFromAxisAngle(RX, chestPitch));
-    if (prone > 0.001) { const tilt = Math.atan2(-tail, 1.3); H.lerp(a.set(sy * proneH, 0.135 + tail * 0.45, cy * proneH), smooth(prone)); const cr = 0.10 * Math.sin(w2) * clamp(speed * 2) * prone; qa.setFromAxisAngle(RY, yaw + cr).multiply(qb.setFromAxisAngle(RX, -PI / 2 + tilt + 0.03)); qHip.slerp(qa, smooth(prone)); qa.setFromAxisAngle(RY, yaw - cr * 0.6 + blade * 0.3).multiply(qb.setFromAxisAngle(RX, -PI / 2 + tilt * 0.5 + 0.20 + 0.3 * clamp(pitch, -0.2, 0.6))); qChest.slerp(qa, smooth(prone)); }
+    if (prone > 0.001) { const tilt = Math.atan2(-tail, 1.3); H.lerp(a.set(sy * proneH, 0.135 + tail * 0.45 + bed, cy * proneH), smooth(prone)); const cr = 0.10 * Math.sin(w2) * clamp(speed * 2) * prone; qa.setFromAxisAngle(RY, yaw + cr).multiply(qb.setFromAxisAngle(RX, -PI / 2 + tilt + 0.03)); qHip.slerp(qa, smooth(prone)); qa.setFromAxisAngle(RY, yaw - cr * 0.6 + blade * 0.3).multiply(qb.setFromAxisAngle(RX, -PI / 2 + tilt * 0.5 + 0.20 + 0.3 * clamp(pitch, -0.2, 0.6))); qChest.slerp(qa, smooth(prone)); }
     qHead.copy(qAim).multiply(qa.setFromAxisAngle(RZ, -0.17 * lean - (gd.butt ? 0.17 : 0.03) * ads * (1 - sprint))).multiply(qb.setFromAxisAngle(RX, prone * 0.12));
 
     // ---- death: the whole figure topples about the feet, away from the shot, knees giving way first
@@ -138,7 +143,7 @@ export function createAvatar(ctx, { color = '#b5651d' } = {}) {
       const f = feet[i], s = i ? -1 : 1, t = ankle[i], fp = Math.max(0, f.pitch); a.set(0, 0, -0.13).applyAxisAngle(RY, f.yaw); const sp = Math.sin(fp), cp = Math.cos(fp); t.set(f.x - pos.x + a.x * (1 - cp), f.y + 0.09 * cp + 0.13 * sp + f.lift, f.z - pos.z + a.z * (1 - cp)); qFoot[i].setFromAxisAngle(RY, f.yaw).multiply(qa.setFromAxisAngle(RX, -f.pitch));
       if (air > 0.01 || vault > 0.01) { const k = Math.max(air, vault); a.set(s * 0.12, lerp(-0.74, -0.42, vault), s * 0.14 - 0.24 * vault).applyQuaternion(qYaw).add(H); t.lerp(a, k); qFoot[i].slerp(qb.copy(qYaw).multiply(qa.setFromAxisAngle(RX, -0.35)), k); }
       pole.set(s * 0.10 + (s > 0 ? 0.10 : -0.12) * crouch * (1 - move), 0.05, -1).applyQuaternion(qYaw);
-      if (prone > 0.001) { const k = smooth(prone), cr = clamp(speed * 2), up = Math.max(0, s * Math.sin(w2)) * cr; a.set(s * (0.20 + 0.14 * up), 0.075 + tail * 1.1, proneH + 0.79 - 0.30 * up); a.set(a.x * cy + a.z * sy, a.y, -a.x * sy + a.z * cy); t.lerp(a, k); qFoot[i].slerp(qa.setFromAxisAngle(RY, yaw - s * 0.75).multiply(qb.setFromAxisAngle(RX, -PI / 2 + 0.2)), k); pole.lerp(a.set(s * 1.2, -0.25, 0).applyAxisAngle(RY, yaw), k); }
+      if (prone > 0.001) { const k = smooth(prone), cr = clamp(speed * 2), up = Math.max(0, s * Math.sin(w2)) * cr; a.set(s * (0.20 + 0.14 * up), 0.075 + tail * 1.1 + bed, proneH + 0.79 - 0.30 * up); a.set(a.x * cy + a.z * sy, a.y, -a.x * sy + a.z * cy); t.lerp(a, k); qFoot[i].slerp(qa.setFromAxisAngle(RY, yaw - s * 0.75).multiply(qb.setFromAxisAngle(RX, -PI / 2 + 0.2)), k); pole.lerp(a.set(s * 1.2, -0.25, 0).applyAxisAngle(RY, yaw), k); }
       if (dead && prone < 0.5) { a.set(s * (i ? 0.13 : 0.19), -0.90 + (i ? 0.16 : 0.02), i ? 0.03 : 0.06).applyQuaternion(qHip).add(H); a.y = Math.max(a.y, 0.09 + slope.foot); const k = smooth((dt0 - 0.25) / 0.55); t.lerp(a, k); qFoot[i].slerp(qb.copy(qHip).multiply(qa.setFromAxisAngle(RY, -s * 0.55)).multiply(qGun0.setFromAxisAngle(RX, -0.45)), k); pole.lerp(a.set(s * 0.45, 0, -1).applyQuaternion(qHip), limp); }
       a.set(s * 0.095, -0.05, 0).applyQuaternion(qHip).add(H); hipJ.copy(a); limb(THIGH + i, SHIN + i, hipJ, t, LEN.thigh, LEN.shin, 1, prone > 0.5 || dead ? 0.07 : 0.075 + f.y); putQ(FOOT + i, qFoot[i], end);
     }

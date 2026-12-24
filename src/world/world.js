@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import * as RANGE from './heightfield.js';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
-import { groundHeight, groundNormal } from './heightfield.js';
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree; THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree; THREE.Mesh.prototype.raycast = acceleratedRaycast;
 /** Registry of what can be shot and what blocks the player, plus loading of the world builders. */
 export function createWorld(ctx) {
+  const { groundHeight, groundNormal } = ctx.map ?? RANGE;
   const shootables = [], colliders = [], updaters = [], ray = new THREE.Raycaster(), nm = new THREE.Matrix3();
   ray.firstHitOnly = true; ray.layers.enableAll();
   const world = {

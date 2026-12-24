@@ -149,11 +149,13 @@ export function heightToNormal(H, w, h, size = 1, gain = 1) { const o = new Uint
 
 // ---------------------------------------------------------------- world-space layer
 export const worldWeather = { wet: { value: 0.35 } };
-const GB = { x0: LAYOUT.bounds.x[0] - 20, x1: LAYOUT.bounds.x[1] + 12, z0: -340, z1: LAYOUT.bounds.z[1] + 8, step: 2 }; let macroTex = null, groundTex = null;
+const GB = { x0: LAYOUT.bounds.x[0] - 20, x1: LAYOUT.bounds.x[1] + 12, z0: -340, z1: LAYOUT.bounds.z[1] + 8, step: 2, height: groundHeight }; let macroTex = null, groundTex = null;
+/** Heights the dirt band at the foot of every wall is measured from. Another map sets its own { x0, x1, z0, z1, step, height } before the first worldMat(). */
+export function setGround(o) { Object.assign(GB, o); }
 /** R,G,B,A = four independent tileable noise fields, centred on 0.5. Handy for any world-space breakup. */
 export function getMacroNoise() { return macroTex ??= makeTexture('vec4 tex(vec2 uv){return vec4(fb(uv,4,4,6,1),fb(uv,4,4,6,2),fb(uv,16,16,4,3),fb(uv,4,4,5,4))*.95+.5;}', { res: 512 }); }
 function getGroundTex() {
-  if (groundTex) return groundTex; const w = Math.round((GB.x1 - GB.x0) / GB.step) + 1, h = Math.round((GB.z1 - GB.z0) / GB.step) + 1, d = new Uint16Array(w * h); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) d[j * w + i] = THREE.DataUtils.toHalfFloat(groundHeight(GB.x0 + i * GB.step, GB.z0 + j * GB.step));
+  if (groundTex) return groundTex; const w = Math.round((GB.x1 - GB.x0) / GB.step) + 1, h = Math.round((GB.z1 - GB.z0) / GB.step) + 1, d = new Uint16Array(w * h); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) d[j * w + i] = THREE.DataUtils.toHalfFloat(GB.height(GB.x0 + i * GB.step, GB.z0 + j * GB.step));
   groundTex = new THREE.DataTexture(d, w, h, THREE.RedFormat, THREE.HalfFloatType); groundTex.magFilter = groundTex.minFilter = THREE.LinearFilter; groundTex.needsUpdate = true; groundTex.userData = { w, h }; return groundTex;
 }
 const VPARS = /* glsl */`

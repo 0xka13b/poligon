@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { clamp, lerp, damp, smooth, smoother, invLerp, noise1, DEG } from '../core/math.js';
-import { LAYOUT } from '../world/layout.js';
 import { createCollision, RADIUS } from './collision.js';
 
 const G = 9.81, MAX_SLOPE = Math.cos(50 * DEG), STEP = 0.35, STEP_AIR = 0.12, SNAP = 0.4;
@@ -18,18 +17,18 @@ function osc(o, w, z, dt, to = 0) {
 const wrap = (a) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
 
 export function createPlayer(ctx) {
-  const { input, bus, camera, world } = ctx, S = ctx.settings.data, col = createCollision(world), ground = world.groundHeight, B = LAYOUT.bounds;
+  const { input, bus, camera, world } = ctx, S = ctx.settings.data, col = createCollision(world), ground = world.groundHeight, B = ctx.map.bounds, HOME = ctx.map.spawn;
   const osc0 = () => ({ x: 0, v: 0 }), n = new THREE.Vector3();
   const lagY = osc0(), lagP = osc0(), stepY = osc0(), dip = osc0(), shockY = osc0(), shockP = osc0(), shockR = osc0(), tiltP = osc0(), tiltR = osc0(), leanO = osc0(), springs = [lagY, lagP, stepY, dip, shockY, shockP, shockR, tiltP, tiltR, leanO];
   const eye = { from: EYE.stand, to: EYE.stand, t: 1, T: 1, kind: '' }, vault = { on: false, t: 0, T: 1, H: 0, x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, top: 0, speed: 0, side: 1, hand: false };
   let phase = 0.4, amp = 0, sprintK = 0, breathPh = 0, clock = 0, yawLp = 0, fov = 0, jumpBuf = 0, contact = 1, crouchT = 0, strainBreath = 0, breathWait = 0, breathLock = false, tired = false, standOn = null, foot = 1, wishX = 0, wishZ = 0, wishV = 0, lambda = 8;
 
   const p = {
-    position: new THREE.Vector3(LAYOUT.spawn.x, ground(LAYOUT.spawn.x, LAYOUT.spawn.z), LAYOUT.spawn.z), velocity: new THREE.Vector3(),
-    yaw: LAYOUT.spawn.yaw || 0, pitch: 0, roll: 0, lean: 0, stance: 'stand', eyeHeight: EYE.stand, sprinting: false, moving: 0, grounded: true,
+    position: new THREE.Vector3(HOME.x, ground(HOME.x, HOME.z), HOME.z), velocity: new THREE.Vector3(),
+    yaw: HOME.yaw || 0, pitch: 0, roll: 0, lean: 0, stance: 'stand', eyeHeight: EYE.stand, sprinting: false, moving: 0, grounded: true,
     breath: 1, holdingBreath: false, kick: { pitch: 0, yaw: 0, roll: 0 },
     /** 0..1. strain = how hard the chest is heaving; vaulting = both hands are busy */
-    stamina: 1, strain: 0, vaulting: false, bodyYaw: LAYOUT.spawn.yaw || 0,
+    stamina: 1, strain: 0, vaulting: false, bodyYaw: HOME.yaw || 0,
     /** x,y: camera offset in metres (view space); phase: stride angle, 2*PI = two steps; speed: m/s over ground; amount 0..1 */
     headBob: { x: 0, y: 0, phase: 0, speed: 0, amount: 0 },
     collision: col,
@@ -103,10 +102,10 @@ export function createPlayer(ctx) {
   }
 
   // ------------------------------------------------------------------ vault and climb
-  /** Looks along the wished direction for something to get over or onto. Terrain walls (the trench) may be higher than a man-made edge. */
+  /** Looks along the wished direction for something to get over or onto. With map.climb terrain walls (the trench) may be higher than a man-made edge. */
   function tryVault() {
     if (!wishV || p.stance === 'prone') return false; const P = p.position, y = P.y; let d0 = -1, H = 0, limit = 1.15, edge = 0;
-    for (let d = 0.3; d < 1.5; d += 0.15) if (ground(P.x + wishX * d, P.z + wishZ * d) - y > 0.9) limit = 2.75;
+    if (ctx.map.climb) for (let d = 0.3; d < 1.5; d += 0.15) if (ground(P.x + wishX * d, P.z + wishZ * d) - y > 0.9) limit = 2.75;
     for (let d = 0.15; d < 2; d += 0.05) {
       if (d0 < 0 && d > RADIUS + 0.5) return false; if (d0 >= 0 && d > d0 + 0.75) break;
       const x = P.x + wishX * d, z = P.z + wishZ * d, g = ground(x, z);
@@ -119,7 +118,8 @@ export function createPlayer(ctx) {
     if (limit < 2 && edge - d0 < 0.7) for (let d = edge + RADIUS + 0.03; d < edge + 0.8; d += 0.06) { s = fit(d); if (s !== null && s < y + H - 0.28) { to = d; break; } }
     if (to < 0) for (let d = d0 + 0.3; d < d0 + 1.15; d += 0.06) { s = fit(d); if (s !== null && s > y + H - 0.4) { to = d; break; } }
     if (to < 0 || col.sweep(P.x, P.z, wishX, wishZ, to, y + H + 0.05, y + H + 0.85, 0.2) < to - 0.01) return false;
-    Object.assign(vault, { on: true, t: 0, T: (0.44 + 0.36 * H) * massK() * (1 + 0.25 * p.strain), H, x0: P.x, y0: y, z0: P.z, x1: P.x + wishX * to, y1: s, z1: P.z + wishZ * to, top: y + H, speed: Math.min(2.4, Math.max(1.2, Math.hypot(p.velocity.x, p.velocity.z))), side: -vault.side, hand: false });
+    const over = !ctx.map.climb && y + H - s > 1.4; if (over) s = y + H; // a high edge is only climbed over: the way down is a real fall
+    Object.assign(vault, { on: true, over, t: 0, T: (0.44 + 0.36 * H) * massK() * (1 + 0.25 * p.strain), H, x0: P.x, y0: y, z0: P.z, x1: P.x + wishX * to, y1: s, z1: P.z + wishZ * to, top: y + H, speed: Math.min(2.4, Math.max(1.2, Math.hypot(p.velocity.x, p.velocity.z))), side: -vault.side, hand: false });
     p.vaulting = true; p.grounded = false; standOn = null; p.stamina = Math.max(0, p.stamina - 0.05 - 0.05 * H); jumpBuf = 0; return true;
   }
   const flatEnough = (x, z, s) => s > ground(x, z) + 0.05 || world.groundNormal(x, z, n).y > MAX_SLOPE;
@@ -127,7 +127,9 @@ export function createPlayer(ctx) {
     const V = vault, P = p.position; V.t += h; const u = clamp(V.t / V.T), a = V.H > 1.2 ? 0.42 : 0.26, k = smooth(invLerp(a, 1, u)), px = P.x, pz = P.z;
     P.x = lerp(V.x0, V.x1, k); P.z = lerp(V.z0, V.z1, k); const up = lerp(V.y0, V.top, smoother(u / 0.62)); P.y = u < 0.62 ? up : lerp(V.top, V.y1, smooth((u - 0.62) / 0.38)); p.velocity.set((P.x - px) / h, 0, (P.z - pz) / h);
     if (!V.hand && u > 0.16) { V.hand = true; const s = col.at(P.x + (V.x1 - V.x0) * 0.5, P.z + (V.z1 - V.z0) * 0.5, V.top); bus.emit('player:step', { surface: s ? col.surfaceOf(s, P) : world.surfaceAt?.(P.x, P.z) ?? 'dirt', sprint: false, pos: P.clone(), foot, speed: 1, stance: p.stance, vault: true }); }
-    if (u >= 1) { const d = Math.hypot(V.x1 - V.x0, V.z1 - V.z0) || 1, sx = (V.x1 - V.x0) / d, sz = (V.z1 - V.z0) / d, sp = wishV ? V.speed : 0.6; V.on = p.vaulting = false; p.velocity.set(sx * sp, 0, sz * sp); p.grounded = true; if (p.stance === 'stand' && !col.clear(P.x, P.z, P.y + STEP, P.y + EYE.stand + CROWN, RADIUS - 0.02)) setStance('crouch', true); land(1.2 + 1.4 * Math.max(0, V.top - V.y1)); }
+    if (u >= 1) { const d = Math.hypot(V.x1 - V.x0, V.z1 - V.z0) || 1, sx = (V.x1 - V.x0) / d, sz = (V.z1 - V.z0) / d, sp = wishV ? V.speed : 0.6; V.on = p.vaulting = false; p.velocity.set(sx * sp, 0, sz * sp); if (V.over) return; p.grounded = true;
+      const t = col.top(P.x, P.z, P.y + 0.02, RADIUS - 0.02); standOn = t > ground(P.x, P.z) + 0.02 ? col.last : null; // the first step is heard on what lies here
+      if (p.stance === 'stand' && !col.clear(P.x, P.z, P.y + STEP, P.y + EYE.stand + CROWN, RADIUS - 0.02)) setStance('crouch', true); land(1.2 + 1.4 * Math.max(0, V.top - V.y1)); }
   }
 
   // ------------------------------------------------------------------ physics substep
@@ -147,7 +149,7 @@ export function createPlayer(ctx) {
     } else {
       if (wishV) { const e = Math.exp(-0.9 * h), m = Math.max(1.2, Math.hypot(v.x, v.z)); v.x = wishX * m + (v.x - wishX * m) * e; v.z = wishZ * m + (v.z - wishZ * m) * e; }
       P.x += v.x * h; P.z += v.z * h; P.y += v.y * h - 0.5 * G * h * h; v.y -= G * h;
-      if (v.y > 0) { const c = col.ceiling(P.x, P.z, py + tall, RADIUS - 0.03); if (P.y + tall > c) { P.y = c - tall; v.y = 0; } }
+      if (v.y > 0) { const c = Math.min(col.ceiling(P.x, P.z, py + tall, RADIUS - 0.03), col.ceiling(px, pz, py + EYE.crouch + CROWN, RADIUS - 0.03)); /* what was overhead stays overhead, it is no side wall */ if (P.y + tall > c) { P.y = c - tall; v.y = 0; } }
     }
     // terrain too steep to walk up acts as a wall you can slide along
     if (wild && p.grounded && ground(P.x, P.z) > P.y + 1e-4 && world.groundNormal(P.x, P.z, n).y < MAX_SLOPE) {

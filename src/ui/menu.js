@@ -1,15 +1,16 @@
 import './menu.css';
+import './menu-map.css';
 import { WEAPONS, WEAPON_ORDER, computeStats } from '../data/weapons.js';
 import { CALIBERS } from '../data/calibers.js';
 import { ATTACHMENTS } from '../data/attachments.js';
 import { DEFAULTS } from '../core/settings.js';
-import { LAYOUT } from '../world/layout.js';
+import { MAP_ID, MAPS, mapLabel, travel } from '../maps/maps.js';
 import { trajectory } from '../ballistics/solver.js';
 import { SILHOUETTES } from './menu-silhouettes.js';
-import { STEPS, FACTS, KEYS, SETTINGS, TIMES, cap } from './menu-text.js';
+import { ON_MAP, FACTS, KEYS, SETTINGS, TIMES, cap } from './menu-text.js';
 
 const RELOCK = 1300;   // ms: after Esc the browser refuses to capture the mouse again for about this long
-const VIEW = { x: -1.7, z: 2.5, yaw: 0.17, pitch: 0.015 }; // where the start screen looks from: the range opens to the right of the panel
+const T = ON_MAP[MAP_ID], ARENA = MAPS[MAP_ID].kind === 'PvP', TITLE = MAPS[MAP_ID].title;
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const ru = (v, d = 0) => v.toFixed(d).replace('.', ',').replace('-', '−');
 const pickFacts = (n) => { const pool = [...FACTS]; return Array.from({ length: n }, () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]); };
@@ -21,16 +22,17 @@ const gunShape = (id) => { const s = SILHOUETTES[id]; return s ? `<svg viewBox="
 export function createMenu(ctx, root) {
   const { settings, input, bus } = ctx, S = settings.data, $ = (s) => root.querySelector(s), $$ = (s) => [...root.querySelectorAll(s)];
   const touchOnly = matchMedia('(hover: none) and (pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
-  const ui = (n) => ctx.foley?.ui?.(n); let mode = 'boot', page = 'home', shown = true, played = false, lostAt = -1e9, attempt = 0, live = 0, equipTimer = 0, wrap;
+  const TIME = ctx.map?.timeKey ?? 'time', ui = (n) => ctx.foley?.ui?.(n); let mode = 'boot', page = 'home', shown = true, played = false, lostAt = -1e9, attempt = 0, live = 0, equipTimer = 0, wrap;
 
   root.innerHTML = `<div class="m" data-mode="boot" data-page="home">
     <div class="m-cover"><ol class="m-rules">${pickFacts(4).map(([n, a, b]) => `<li>${stencil(n)}<p><strong>${a}</strong><span>${b}</span></p></li>`).join('')}</ol></div>
     <div class="m-panel"></div>
-    <h1 class="m-title" aria-label="Полигон">${word('ПОЛИГОН')}</h1>
-    <ol class="m-log" aria-label="Подготовка полигона">${STEPS.map(([n, d]) => `<li data-step="${n}"><b>${n}</b><span>${d}</span><time></time></li>`).join('')}</ol>
+    <h1 class="m-title" aria-label="${MAPS[MAP_ID].name}">${word(TITLE)}</h1>
+    <ol class="m-log" aria-label="${T.log}">${T.steps.map(([n, d]) => `<li data-step="${n}"><b>${n}</b><span>${d}</span><time></time></li>`).join('')}</ol>
     <div class="m-ruler" role="progressbar" aria-label="Загрузка" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="m-ruler-line"><i class="m-flag"></i></div><output class="m-pct">${stencil(0)}</output></div>
     <nav class="m-nav" aria-label="Меню"></nav>
-    <fieldset class="m-time"><legend>Время суток</legend><div class="m-seg">${TIMES.map(([v, n]) => `<label><input type="radio" name="m-time" value="${v}"><span>${n}</span></label>`).join('')}</div></fieldset>
+    <div class="m-pick"><fieldset class="m-time m-map"><legend>Карта</legend><div class="m-seg">${Object.values(MAPS).map((m) => `<label><input type="radio" name="m-map" value="${m.id}"><span>${mapLabel(m.id)}</span></label>`).join('')}</div><small></small></fieldset>
+    <fieldset class="m-time"><legend>Время суток</legend><div class="m-seg">${(ctx.map?.times ?? TIMES).map(([v, n]) => `<label><input type="radio" name="m-time" value="${v}"><span>${n}</span></label>`).join('')}</div></fieldset></div>
     <aside class="m-dope" aria-live="off"></aside>
     <fieldset class="m-guns"><legend class="m-sr">Оружие</legend>${WEAPON_ORDER.map((id, i) => { const w = WEAPONS[id]; return `<label data-id="${id}"><input type="radio" name="m-gun" value="${id}"><span class="m-gun">${stencil((i + 1) % 10)}${gunShape(id)}<b>${w.name}</b><em>${CALIBERS[w.caliber].name}</em><small>${w.type}</small></span></label>`; }).join('')}</fieldset>
     <section class="m-page" tabindex="-1"></section>
@@ -79,11 +81,11 @@ export function createMenu(ctx, root) {
   function nav() {
     const pause = mode === 'pause', items = [];
     if (pause && ctx.drills?.active) items.push(['stop', 'Прервать упражнение', esc(ctx.drills.active.name ?? '')]);
-    items.push(['gunsmith', 'Оружейная', esc(kitLine())], ['drills', 'Упражнения', countDrills()], ['settings', 'Настройки', `${modeName()}, ${qName()}`], ['keys', 'Управление', 'все клавиши']);
-    if (pause) items.push(['line', 'Вернуться на рубеж', 'мишени заново']);
+    items.push(['gunsmith', 'Оружейная', esc(kitLine())], ...(ARENA ? [] : [['drills', 'Упражнения', countDrills()]]), ['settings', 'Настройки', `${modeName()}, ${qName()}`], ['keys', 'Управление', 'все клавиши']);
+    if (pause && !(ARENA && ctx.net?.active)) items.push(['line', ...T.back]); // in a room that would be a free teleport
     const aux = pause ? '' : WEAPONS[settings.state.current].name;
-    $('.m-nav').innerHTML = touchOnly ? '<p class="m-touch"><strong>Нужны мышь и клавиатура</strong>Откройте полигон на компьютере: с сенсорного экрана стрелять не получится.</p>'
-      : `<button class="m-go" data-go="play" data-aux="${aux}"><b>${pause ? 'Продолжить' : 'Выйти на рубеж'}</b><span class="m-aux">${aux}</span></button><p class="m-say" role="status"></p>` + items.map(([k, n, a]) => `<button data-go="${k}"${page === k ? ' aria-current="page"' : ''}><b>${n}</b><span>${a}</span></button>`).join('');
+    $('.m-nav').innerHTML = touchOnly ? '<p class="m-touch"><strong>Нужны мышь и клавиатура</strong>' + T.touch + '</p>'
+      : `<button class="m-go" data-go="play" data-aux="${aux}"><b>${pause ? 'Продолжить' : T.go}</b><span class="m-aux">${aux}</span></button><p class="m-say" role="status"></p>` + items.map(([k, n, a]) => `<button data-go="${k}"${page === k ? ' aria-current="page"' : ''}><b>${n}</b><span>${a}</span></button>`).join('');
   }
   function go(k) {
     if (k === 'play') return enter(); attempt++;
@@ -92,7 +94,7 @@ export function createMenu(ctx, root) {
     if (k === 'line') { ctx.drills?.active && ctx.drills.stop?.(); ctx.targets?.resetAll?.(); home(); return enter(); }
     open(k === page ? 'home' : k);
   }
-  const home = () => { const p = LAYOUT.spawn; ctx.player?.teleport(p.x, p.z, p.yaw, 0); };
+  const home = () => { if (ctx.net?.home?.()) return; const p = ctx.map.spawn; ctx.player?.teleport(p.x, p.z, p.yaw, 0); };
   function open(p) {
     const from = page; page = p; wrap.dataset.page = p; nav(); const el = $('.m-page'); el.innerHTML = p === 'drills' ? drillsPage() : p === 'settings' ? settingsPage() : p === 'keys' ? keysPage() : ''; el.scrollTop = 0;
     if (p === 'settings') syncSettings(); if (p === 'home') { dope(); if (from !== 'home') $(`[data-go="${from}"]`)?.focus({ preventScroll: true }); } else $(`[data-go="${p}"]`)?.focus({ preventScroll: true });
@@ -108,7 +110,7 @@ export function createMenu(ctx, root) {
     const B = input.BINDINGS, keys = (a) => (a[0] === '=' ? [a.slice(1)] : (B[a] ?? []).map(cap)), caps = (list) => list.map((a) => `<span class="m-alt">${keys(a).map((k) => `<kbd>${k}</kbd>`).join('<i>или</i>')}</span>`).join('');
     const group = ([t, rows]) => `<section><h3>${t}</h3><table>${rows.map(([n, a, note]) => `<tr><th scope="row">${n}${note === 'ads' ? (S.toggleAds ? ', нажатием' : ', удержанием') : ''}</th><td>${caps(a)}</td></tr>`).join('')}</table></section>`;
     const guns = `<section class="m-wide"><h3>Выбор оружия</h3><ul>${WEAPON_ORDER.map((id, i) => `<li><kbd>${keys('w' + (i + 1))[0] ?? ''}</kbd>${WEAPONS[id].name}</li>`).join('')}</ul></section>`;
-    return head('Управление') + `<div class="m-keys">${KEYS.map(group).join('')}${guns}</div>`;
+    return head('Управление') + `<div class="m-keys">${KEYS.map(([t, rows]) => group([t === 'Полигон' ? T.group : t, rows.filter(([, a]) => !T.skip.includes(a[0]))])).join('')}${guns}</div>`;
   }
   const control = (r) => {
     const id = 'm-' + r.k.replace('@', '');
@@ -136,20 +138,23 @@ export function createMenu(ctx, root) {
     const id = settings.state.current, s = computeStats(id, settings.loadouts[id]), zero = ctx.handling?.id === id ? ctx.handling.zero : s.zero, tr = new Map(trajectory(s, { zero, max: 800, step: 5 }).map((p) => [p.d, p]));
     $('.m-dope').innerHTML = `<h2>${s.weapon.name}</h2><p>${CALIBERS[s.caliber].name}, ${s.ammo.name}</p>
       <dl><div><dt>Масса</dt><dd>${ru(s.mass, 1)} кг</dd></div><div><dt>Магазин</dt><dd>${s.magSize}</dd></div><div><dt>Темп</dt><dd>${s.rpm}/мин</dd></div><div><dt>Кучность</dt><dd>${ru(s.moa, 1)} MOA</dd></div></dl>
-      <table><thead><tr><th scope="col">м</th><th scope="col">поправка, MIL</th><th scope="col">м/с</th></tr></thead><tbody>${LAYOUT.markers.map((d) => { const p = tr.get(d), up = p && -p.drop / d * 1000; return `<tr${d === zero ? ' class="m-zero"' : ''}><th scope="row">${d}</th><td>${p ? (Math.abs(up) < 0.05 ? '0,0' : (up > 0 ? '+' : '') + ru(up, 1)) : 'не долетает'}</td><td>${p ? Math.round(p.v) : ''}</td></tr>`; }).join('')}</tbody></table>`;
+      ${!ctx.map.markers.length ? '' : `<table><thead><tr><th scope="col">м</th><th scope="col">поправка, MIL</th><th scope="col">м/с</th></tr></thead><tbody>${ctx.map.markers.map((d) => { const p = tr.get(d), up = p && -p.drop / d * 1000; return `<tr${d === zero ? ' class="m-zero"' : ''}><th scope="row">${d}</th><td>${p ? (Math.abs(up) < 0.05 ? '0,0' : (up > 0 ? '+' : '') + ru(up, 1)) : 'не долетает'}</td><td>${p ? Math.round(p.v) : ''}</td></tr>`; }).join('')}</tbody></table>`}`;
   }
   function pick(id) {
     if (!WEAPONS[id] || !ctx.handling) return; settings.setCurrent(id); sync(); clearTimeout(equipTimer);
     equipTimer = setTimeout(async () => { const el = $(`.m-guns [data-id="${id}"]`); el.dataset.busy = ''; await wait(30); await ctx.handling.equip(id); delete el.dataset.busy; if (settings.state.current === id && ctx.handling.id && ctx.handling.id !== id) { settings.setCurrent(ctx.handling.id); sync(); say(`${WEAPONS[id].name}: не удалось собрать.`); } }, 140);
   }
-  function sync() { const g = $(`.m-guns input[value="${settings.state.current}"]`); if (g) g.checked = true; const t = $(`.m-time input[value="${S.time}"]`); if (t) t.checked = true; nav(); if (page === 'home') dope(); if (page === 'settings') syncSettings(); }
+  function sync() { const g = $(`.m-guns input[value="${settings.state.current}"]`); if (g) g.checked = true; const t = $(`.m-time input[value="${S[TIME] ?? ctx.map?.time ?? S.time}"]`); if (t) t.checked = true; maps(); nav(); if (page === 'home') dope(); if (page === 'settings') syncSettings(); }
+
+  function maps() { const busy = !!ctx.net?.active; for (const i of $$('.m-map input')) { i.checked = i.value === MAP_ID; i.disabled = busy && !i.checked; } $('.m-map small').textContent = busy ? 'Чтобы сменить карту, выйдите из комнаты.' : ''; }
+  bus.on('net:state', () => { if (shown && mode !== 'boot') { maps(); nav(); } });
 
   // ------------------------------------------------------------------ input
   root.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return; if (b.dataset.go !== 'play') ui(b.classList.contains('m-back') ? 'back' : 'click');
     if (b.dataset.go) go(b.dataset.go); else if (b.dataset.drill) { const id = b.dataset.drill; enter(() => ctx.drills.start(id)); } else if ('reset' in b.dataset) { for (const k in schema) if (k in DEFAULTS) settings.set(k, DEFAULTS[k]); syncSettings(); }
   });
-  root.addEventListener('input', (e) => { const el = e.target; if (el.dataset.k) change(el); else if (el.name === 'm-time') settings.set('time', el.value); else if (el.name === 'm-gun') pick(el.value); if (el.type === 'radio' || el.type === 'checkbox') ui(el.name === 'm-gun' ? 'equip' : 'click'); });
+  root.addEventListener('input', (e) => { const el = e.target; if (el.dataset.k) change(el); else if (el.name === 'm-map') { if (el.value !== MAP_ID) travel(el.value); } else if (el.name === 'm-time') settings.set(TIME, el.value); else if (el.name === 'm-gun') pick(el.value); if (el.type === 'radio' || el.type === 'checkbox') ui(el.name === 'm-gun' ? 'equip' : 'click'); });
   let over = null; root.addEventListener('pointerover', (e) => { const n = e.target.closest('button, label:has(input[type=radio], input[type=checkbox])'); if (n !== over && (over = n) && mode !== 'boot') ui('hover'); });
   bus.on('settings:change', () => { if (shown && page === 'settings') { syncSettings(); const a = $('[data-go="settings"] span'); if (a) a.textContent = `${modeName()}, ${qName()}`; } });
   document.addEventListener('fullscreenchange', () => { if (page === 'settings') syncSettings(); });
@@ -179,9 +184,9 @@ export function createMenu(ctx, root) {
     show(visible, m) {
       if (!visible) { if (mode === 'start') home(); if (ctx.state === 'play') played = true; live++; shown = false; root.hidden = true; delete wrap.dataset.reveal; return; }
       mode = m ?? (played ? 'pause' : 'start'); shown = true; root.hidden = false; const boot = wrap.dataset.mode === 'boot'; if (boot) wrap.dataset.reveal = ''; wrap.dataset.mode = mode; attempt++;
-      const h = $('.m-title'), t = mode === 'pause' ? 'ПАУЗА' : 'ПОЛИГОН'; h.innerHTML = word(t); h.setAttribute('aria-label', t[0] + t.slice(1).toLowerCase());
+      const h = $('.m-title'), t = mode === 'pause' ? 'ПАУЗА' : TITLE; h.innerHTML = word(t); h.setAttribute('aria-label', t[0] + t.slice(1).toLowerCase());
       page = 'home'; wrap.dataset.page = 'home'; $('.m-page').innerHTML = ''; sync(); document.activeElement?.blur?.();
-      if (mode === 'start' && ctx.player && !ctx.test) { ctx.player.teleport(VIEW.x, VIEW.z, VIEW.yaw, VIEW.pitch); simulate(); }
+      if (mode === 'start' && ctx.player && !ctx.test) { const V = ctx.map.view; ctx.player.teleport(V.x, V.z, V.yaw, V.pitch); simulate(); }
     },
     progress,
   };

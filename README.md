@@ -12,11 +12,13 @@ A first-person firing range in the browser, shot like body-camera footage. Built
 - **Gunsmith:** optics, muzzle devices, barrels, stocks, grips, lights and lasers, magazines, ammunition, finishes and wear. Parts change how the gun handles.
 - **Ballistics:** flight time, drop, drag, wind, penetration and ricochets. Magnified optics render a real second view.
 - **Range:** paper, steel, pop-ups, breakables, gongs out to 800 m, a kill house, a battlefield, eight timed drills.
+- **Bazaar:** a second map made for player against player, a desert town with three lanes and two sites. Pick it in the menu.
 - **Multiplayer:** free-for-all for up to 8 players over WebRTC, joined by link.
 - **Look and sound:** body camera, clean camera and night vision, four times of day. Models, textures and sounds are generated in code.
 
 ![Battlefield](docs/battlefield.jpg)
 ![Gunsmith](docs/gunsmith.jpg)
+![Bazaar](docs/bazaar.jpg)
 
 ## Controls
 
@@ -46,4 +48,4 @@ Then open http://localhost:5180. `npm run build` writes a static site to `dist`.
 
 Players connect directly to each other, so people in a room can learn each other's IP addresses. Public relays are used only to set up the connection. There is no TURN server, so some networks cannot connect. Hits are decided by the shooter's browser and there is no anti-cheat: play with friends.
 
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
+More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) and [docs/MAPS.md](docs/MAPS.md).

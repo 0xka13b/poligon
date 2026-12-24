@@ -4,7 +4,8 @@
  * net.active · net.code · net.status ('' | connecting | waiting | online | failed | full | version | relay) · net.me {id, nick, color, hp, kills, deaths, alive, safe}
  * net.peers: Map id -> {id, nick, color, uid, pose, avatar, link, remote, hp, kills, deaths, rtt, jitter, away, alive, safe}
  *   pose (this frame, interpolated), avatar pose, weapon and name, hp, alive, away, safe and rtt are kept up to date here; kills and deaths belong to combat.js (HELLO seeds them on join).
- * net.join(code?) -> code, rejects with {code}. net.leave().
+ * net.join(code?) -> code, rejects with {code}. net.leave(). A code of the other map reloads the page there and joins it.
+ * net.create(map) opens a room on that map, reloading first when it is not this one. net.home() puts the player at a start place of an arena; false on the range.
  * net.send, used by combat.js (this interface is final):
  *   hit({to, zone, dmg, weapon, distance})                 shooter -> victim; the victim gets bus net:hit {from, zone, dmg, weapon, distance}, and net:hurt {from} once combat.js accepts it; if combat.js accepts it: net:hurt {from}
  *   death({killer: id|null, zone, weapon, distance, dir})  victim -> all; the others get bus net:kill {killer, victim, zone, weapon, distance, dir} (killer null = nobody we know)
@@ -13,6 +14,7 @@
  * Shots need no call: weapon:fire is sent from here, in the same event; the others get bus net:shot {id, weapon, origin, dir, suppressed, tick, age (ms, one way)}.
  * me.hp / me.alive / me.safe are read from net.me once per frame, after combat.update(dt), and travel in the pose.
  */
+import { MAP_ID, MAPS, mapOfCode, travel, takeErrand } from '../maps/maps.js';
 const COLORS = [0xd9603b, 0x6fa3b8, 0xc9a94a, 0x86a35a, 0xb07fa8, 0x5fa58f, 0xc98a73, 0x9aa0c0], CODE = /^[A-HJ-NP-Z2-9]{6}$/, SEND_GAP = 1000 / 60, IDLE_GAP = 100, SHOT_STALE = 600;
 // This module is evaluated before the menu registers its own capture listener, so the lobby sees the keys first; ui.js itself stays lazy.
 let ui = null; for (const t of ['keydown', 'keyup']) addEventListener(t, (e) => ui?.key(e), true);
@@ -20,16 +22,18 @@ const fail = (code) => Object.assign(new Error(code), { code });
 
 export function createNet(ctx) {
   const { bus } = ctx, Q = ctx.query ?? new URLSearchParams(location.search), peers = new Map(); let seat = 0, link = null, P = null, mods = null, combat = null, offs = [];
-  const net = { ctx, active: false, code: '', status: '', peers, me: { id: '', nick: '', color: COLORS[0], hp: 100, kills: 0, deaths: 0, alive: true, safe: true }, join, leave, update, send: {
+  const net = { ctx, active: false, code: '', status: '', peers, me: { id: '', nick: '', color: COLORS[0], hp: 100, kills: 0, deaths: 0, alive: true, safe: true }, join, leave, update, create, home, send: {
     hit: (h) => link?.sendSure(P.encodeHit(h), h.to), death: (d) => link?.sendSure(P.encodeDeath(d)), spawn: (p) => link?.sendSure(P.encodeSpawn(p)),
     hello() { if (link) { net.me.nick = P.cleanNick(net.me.nick) || 'Боец'; link.sendSure(hello()); } },
   } };
   const state = (status, extra) => { net.status = status; bus.emit('net:state', { active: net.active, code: net.code, status, ...extra }); };
   const settle = () => state(peers.size ? 'online' : 'waiting');
-  const newCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => A[b & 31]).join(''); };
+  const newCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c; do c = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => A[b & 31]).join(''); while (MAP_ID === 'range' && c[0] === 'B'); return MAP_ID === 'bazaar' ? 'B' + c.slice(1) : c; };
+  async function create(map = MAP_ID) { if (map in MAPS && map !== MAP_ID) { leave(); travel(map, { go: { create: true } }); throw fail('left'); } return join(); }
+  function home() { const L = ctx.map?.spawns; if (!L?.length || combat?.enter()) return !!L?.length; const p = L[Math.floor(Math.random() * L.length)]; ctx.player.teleport(p.x, p.z, p.yaw); return true; }
 
   async function join(code) {
-    code = code ? String(code).trim().toUpperCase() : newCode(); if (!CODE.test(code)) throw fail('badcode'); if (net.active && net.code === code) return code;
+    code = code ? String(code).trim().toUpperCase() : newCode(); if (!CODE.test(code)) throw fail('badcode'); if (mapOfCode(code) !== MAP_ID) { leave(); state('connecting'); travel(mapOfCode(code), { code, go: { join: code } }); throw fail('left'); } if (net.active && net.code === code) return code;
     leave(); const my = ++seat; net.code = code; state('connecting');
     try {
       const [L, proto, R, A, C] = mods ??= await Promise.all([import('./link.js'), import('./proto.js'), import('./remote.js'), import('./avatar.js'), import('./combat.js')]); if (my !== seat) throw fail('left');
@@ -108,6 +112,6 @@ export function createNet(ctx) {
   }
 
   const auto = Q.get('net') === 'loop' && location.hash.match(/room=(\w{6})/)?.[1];
-  setTimeout(async () => { try { ui = (await import('./ui.js')).createNetUi(ctx, net); } catch (e) { console.error('[net] ui', e); } if (auto) join(auto).catch((e) => console.error('[net]', e)); }, 0);
+  setTimeout(async () => { try { ui = (await import('./ui.js')).createNetUi(ctx, net); } catch (e) { console.error('[net] ui', e); } const go = takeErrand(); if (auto) join(auto).catch((e) => console.error('[net]', e)); else if (go) ui?.errand(go); }, 0);
   return net;
 }

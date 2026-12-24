@@ -49,3 +49,9 @@
 @media (max-width: 1279px) { #menu:has(.m:not([data-page='home'])) ~ .nu .nu-lobby { display: none; } }
 @media (max-width: 1040px), (max-height: 560px) { #menu:has(~ .nu) .m[data-page='home']:not([data-mode='boot']) { bottom: 230px; } .nu-lobby, .nu-ask { --u: .9px; inset: auto 0 0; width: auto; height: 230px; overflow: auto; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .nu *, .nu { animation-duration: .01s !important; transition-duration: .01s !important; } }
+/* which map a new room is on */
+.nu-maps { border: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; margin-top: calc(var(--u) * 10); } .nu-maps legend { padding: 0 0 calc(var(--u) * 5); color: var(--bone-2); font-size: max(13px, calc(var(--u) * 19)); line-height: 1; } .nu-maps label { position: relative; border: 1px solid var(--line); } .nu-maps label + label { border-left: 0; }
+.nu .nu-maps input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; } .nu-maps span { display: block; padding: calc(var(--u) * 8) 0 calc(var(--u) * 7); text-align: center; font-weight: 700; font-size: max(14px, calc(var(--u) * 20)); line-height: 1; color: var(--bone-2); }
+.nu-maps input:hover + span { background: var(--ink-2); color: var(--bone); } .nu-maps input:checked + span { background: var(--ink-3); color: var(--bone); box-shadow: inset 0 calc(var(--u) * -3) 0 var(--flag); } .nu-maps input:focus-visible + span { outline: 2px solid var(--flag); outline-offset: 2px; }
+.nu-map { color: var(--bone-2); } .nu-map + .nu-btn { margin-top: calc(var(--u) * 10); }
+.nu-in .nu-map { margin-top: calc(var(--u) * 8); }

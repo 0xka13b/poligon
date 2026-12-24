@@ -64,9 +64,10 @@ function textures() {
 }
 let mats = null;
 /** two materials with one program source: skinned bodies and rigid guns are different variants, so sharing one object would thrash */
-export function materials() {
+/** cover: ctx.map.cover of a map with rooms, or nothing */
+export function materials(cover) {
   if (mats) return mats; const [map, normalMap] = textures(); map.colorSpace = THREE.SRGBColorSpace;
   const make = (name, metalness, bump) => { const m = new THREE.MeshStandardMaterial({ name, map, normalMap, vertexColors: true, metalness }); m.normalScale.set(bump, bump); m.envMapIntensity = 1; m.customProgramCacheKey = () => 'avatar';
-    m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'vec4 avT = texture2D(map, vMapUv); diffuseColor.rgb *= vMapUv.y > 50. ? vec3(avT.a) : avT.rgb;').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vColor.a;'); }; return m; };
+    m.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', 'vec4 avT = texture2D(map, vMapUv); diffuseColor.rgb *= vMapUv.y > 50. ? vec3(avT.a) : avT.rgb;').replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vColor.a;'); cover?.patch(s); }; return m; };
   return mats = { body: make('avatar.body', 0, 0.75), gun: make('avatar.gun', 0.25, 0.12) };
 }

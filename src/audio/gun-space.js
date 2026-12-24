@@ -36,6 +36,6 @@ export function createSpace(ctx, E) {
     for (const t of hills) { const dx = t.h[0] - eye.x, dy = t.h[1] - eye.y, dz = t.h[2] - eye.z, d = Math.hypot(dx, dy, dz), f = (dx * fx + dz * fz) / d; param(t.d.delayTime, Math.min(8.9, 2 * d / C * Math.min(k, 3)), 0.05); param(t.g.gain, t.h[3] * (0.62 + 0.38 * f) * 34 / (60 + d) * (1 - 0.8 * S.enclosed)); param(t.p.pan, clamp((dx * rx + dz * rz) / d * 0.85, -0.85, 0.85)); param(t.f.frequency, t.h[4] * (0.75 + 0.25 * f) * (slow < 1 ? 0.5 : 1)); }
   };
   S.setSlow = (k) => { slow = k; last.x = 1e9; };
-  S.onSlab = () => { const p = ctx.player?.position, F = LAYOUT.firingLine; return !!p && p.x > F.x[0] - 1 && p.x < F.x[1] + 1 && p.z > F.z[0] - 1 && p.z < F.z[1] + 1; };
+  S.onSlab = () => { if (ctx.map?.pvp) return false; const p = ctx.player?.position, F = LAYOUT.firingLine; return !!p && p.x > F.x[0] - 1 && p.x < F.x[1] + 1 && p.z > F.z[0] - 1 && p.z < F.z[1] + 1; };
   return S;
 }

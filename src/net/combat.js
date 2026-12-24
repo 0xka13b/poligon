@@ -21,8 +21,8 @@ export function createBudget() {
     if (!(dmg > 0) || dmg > maxDamage(weapon, zone) * 2 + 1 || dmg > left) return false; left -= dmg; return true;
   };
 }
-/** The shed and the whole base behind the firing line */
-export const isSafe = (x, z) => z > -0.75;
+/** The shed and the whole base behind the firing line. Other maps bring their own isSafe. */
+export const isSafe = (x, z) => z > -0.75, shed = isSafe;
 /** When and where a supersonic bullet is heard: s = metres flown at the point whose shock reaches the ear, t = seconds after the shot; null if it never does. s0: closest approach along the path, miss: its distance. */
 export function crackAt(s0, miss, v, c = 343) { if (v <= c * 1.01) return null; const s = s0 - miss * c / Math.sqrt(v * v - c * c); return s > 0 ? { s, t: s / v + Math.hypot(s0 - s, miss) / c } : null; }
 
@@ -31,7 +31,7 @@ const V = () => new THREE.Vector3(), THICK = { head: 0.18, torso: 0.25, limb: 0.
 const SOUND = { grass: 'dirt', sand: 'sandbag', steel: 'thick', paper: null, water: 'mud', flesh: 'fabric' }, NP = 24, TS = 1 / 20, FLIGHTS = 64, PELLETS = 6;
 
 export function createCombat(ctx, net) {
-  const { world, bus } = ctx, me = net.me, S = new Map(), sec = () => performance.now() / 1000, a = V(), b = V(), d = V(), e = V(), offs = [];
+  const { world, bus } = ctx, isSafe = ctx.map?.isSafe ?? shed, SPOTS = ctx.map?.spawns ?? [], me = net.me, S = new Map(), sec = () => performance.now() / 1000, a = V(), b = V(), d = V(), e = V(), offs = [];
   Object.assign(me, { hp: HP, kills: me.kills ?? 0, deaths: me.deaths ?? 0, alive: true, safe: true, respawnIn: 0 }); let protect = 0, awayAt = 0;
   const on = (n, f) => offs.push(bus.on(n, f));
 
@@ -64,16 +64,28 @@ export function createCombat(ctx, net) {
     me.alive = false; me.hp = 0; me.deaths++; me.respawnAt = sec() + RESPAWN; peer.kills++; const k = { killer: peer.id, zone: h.zone, weapon: h.weapon, distance: h.distance, dir: d.clone() }; net.send.death(k);
     ctx.player.setStance('prone', true); bus.emit('net:kill', { ...k, victim: me.id }); bus.emit('net:death', { by: peer.id });
   }
+  /** One of the map's own places: out of sight of every living enemy, then far from them, with enough chance in it that nobody can wait at the next one. */
+  function listed(out) {
+    const col = ctx.player.collision, foes = [...net.peers.values()].filter((p) => p.pose && p.alive !== false && p.pose.alive !== false); let best = -Infinity, pick = SPOTS[0]; col?.sync();
+    for (const s of SPOTS) {
+      const y = world.groundHeight(s.x, s.z); let near = 70, seen = 0; for (const p of foes) { const q = p.pose; near = Math.min(near, Math.hypot(q.x - s.x, q.z - s.z)); if (sees(q, s.x, y, s.z)) seen++; }
+      const v = Math.min(near, 45) - (near < 14 ? 60 : 0) - 80 * seen - (col && !col.clear(s.x, s.z, y + 0.1, y + 1.9, 0.3) ? 500 : 0) - (s === last ? 15 : 0) + Math.random() * 18; if (v > best) { best = v; pick = s; }
+    }
+    last = pick; return out.set(pick.x, world.groundHeight(pick.x, pick.z), pick.z);
+  }
+  let last = null; const sees = (q, x, y, z) => [1.7, 1.35, 0.9, 0.3].some((h) => { d.set(x - q.x, y + h - q.y - 1.68, z - q.z); const L = d.length(); return L < 0.3 || !world.raycast(e.set(q.x, q.y + 1.68, q.z), d.divideScalar(L), L, (m) => m.userData.peer === undefined); });
   /** far from everyone alive, on open flat ground, never in the safe zone */
   function spawnPoint(out) {
-    const col = ctx.player.collision; let best = -1; col?.sync(); out.set(0, 0, -8);
+    if (SPOTS.length) return listed(out); const col = ctx.player.collision; let best = -1; col?.sync(); out.set(0, 0, -8);
     for (let i = 0; i < 60; i++) { const x = -60 + Math.random() * 150, z = -112 + Math.random() * 100, y = world.groundHeight(x, z); if (world.groundNormal(x, z, a).y < 0.9 || (col && !col.clear(x, z, y + 0.1, y + 1.9, 0.45))) continue; let near = 90; for (const p of net.peers.values()) if (p.pose && p.alive !== false) near = Math.min(near, Math.hypot(p.pose.x - x, p.pose.z - z)); near += Math.random() * 25; if (near > best) { best = near; out.set(x, y, z); } }
     return out;
   }
   function respawn() {
-    spawnPoint(b); const yaw = Math.atan2(b.x - 15, b.z + 55); ctx.player.teleport(b.x, b.z, yaw); ctx.player.setStance('stand', true); ctx.handling.resupply?.();
+    spawnPoint(b); const yaw = SPOTS.length ? last.yaw : Math.atan2(b.x - 15, b.z + 55); ctx.player.teleport(b.x, b.z, yaw); ctx.player.setStance('stand', true); ctx.handling.resupply?.();
     Object.assign(me, { alive: true, hp: HP, safe: false, respawnIn: 0 }); protect = sec() + PROTECT; net.send.spawn({ x: b.x, y: b.y, z: b.z, yaw }); bus.emit('net:respawn', {});
   }
+  /** first step into the arena: a listed place and the same protection as after a death */
+  function enter() { if (!SPOTS.length || !me.alive) return false; spawnPoint(b); ctx.player.teleport(b.x, b.z, last.yaw); protect = sec() + PROTECT; return true; }
   on('weapon:fire', () => { protect = 0; });
   // a dead man may look around but not act
   const { held, pressed } = ctx.input; ctx.input.held = (k) => (me.alive || !FROZEN.has(k)) && held(k); ctx.input.pressed = (k) => (me.alive || !FROZEN.has(k)) && pressed(k);
@@ -148,5 +160,5 @@ export function createCombat(ctx, net) {
   }
   function dispose() { disposed = true; for (const id of [...S.keys()]) remove(id); for (const f of offs) f(); document.removeEventListener('visibilitychange', markAway); ctx.input.held = held; ctx.input.pressed = pressed; gunner?.terminate(); if (pool) { ctx.scene.remove(pool.mesh); pool.geo.dispose(); } if (!me.alive) { me.alive = true; ctx.player.setStance('stand', true); } }
   for (const p of net.peers.values()) add(p);
-  return { update, dispose, spawnPoint, get protected() { return protect > sec(); }, state: S, flights };
+  return { update, dispose, spawnPoint, enter, get protected() { return protect > sec(); }, state: S, flights };
 }

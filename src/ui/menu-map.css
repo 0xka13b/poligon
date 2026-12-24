@@ -1,0 +1,3 @@
+/* map choice above the time of day: the same segmented row */
+.m-pick { grid-area: 3 / 1; min-width: 0; } .m-pick .m-time { grid-area: auto; } .m-pick .m-map { padding-bottom: 0 !important; }
+.m-map input:disabled { cursor: default; } .m-map input:disabled + span { opacity: .45; } .m-map small { display: block; color: var(--bone-2); font-size: max(12px, calc(var(--u) * 16)); padding-top: calc(var(--u) * 5); } .m-map small:empty { display: none; }
