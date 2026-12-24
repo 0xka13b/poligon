@@ -1,6 +1,6 @@
 # Architecture
 
-**Product.** A first-person simulator of a big military proving ground. The player tests realistic guns: customise every slot, inspect, field-strip (exploded view), shoot paper, steel, pop-ups, breakables, a kill house, long-range gongs. The look is **raw body-camera footage** (think Unrecord / Bodycam): overcast muted light, real-scale guns, handheld weight, optical lens artefacts, believable dirt. Not arcade, not neon, not low-poly. UI text is **Russian** (model names stay Latin). There are no people or human enemies in it: only practice targets.
+**Product.** A first-person simulator of a big military proving ground. The player tests realistic guns: customise every slot, inspect, field-strip (exploded view), shoot paper, steel, pop-ups, breakables, a kill house, long-range gongs. The look is **raw body-camera footage** (think Unrecord / Bodycam): overcast muted light, real-scale guns, handheld weight, optical lens artefacts, believable dirt. Not arcade, not neon, not low-poly. UI text is **Russian** (model names stay Latin). Solo play has only practice targets. In multiplayer, up to eight players share the range or Bazaar with server-controlled movement and combat. See [Multiplayer](MULTIPLAYER.md).
 
 **Everything is procedural**: no downloaded models, textures, or sounds.
 
@@ -8,7 +8,7 @@
 Metres, seconds, kilograms; degrees in authored data, radians in runtime state. World: +Y up, downrange is **-Z**, map in `src/world/layout.js`, ground is `groundHeight(x,z)`.
 **Gun space**: -Z muzzle, +Y up, +X the shooter's right; **y=0 bore axis, z=0 trigger face, x=0 centre plane**. True dimensions.
 **Layers**: world = 0; gun, hands, casings-in-hand, flash = 1. Lights must `layers.enable(1)`. The pipeline renders layer 0, clears depth, renders layer 1 with the same camera.
-**ctx** (`window.G`): `renderer scene camera bus input settings world env player viewmodel handling ballistics targets muzzleFx impactFx audio gunshots foley pipeline scope drills hud menu gunsmith state timeScale time dt realDt`. See `src/main.js` for order and test hooks.
+**ctx** (`window.G`): `renderer scene camera bus input settings world env player viewmodel handling ballistics targets muzzleFx impactFx audio gunshots foley pipeline scope drills hud menu gunsmith net state timeScale time dt realDt`. See `src/main.js` for order and test hooks.
 Test hooks: `index.html?auto&weapon=ID&pos=x,z,yawDeg,pitchDeg&time=overcast|golden|dusk|night&cam=clean|bodycam|nvg`; in `--eval`: `G.manual=true; G.step(n, dt)`; `G.input.sim.down('fire')/up/tap/look(x,y)`; `G.player.teleport(x,z,yaw,pitch)`; `G.settings.setLoadout(id, patch)` then `await G.handling.refresh()`.
 NB: with `G.manual=true` the loop is frozen, step it yourself; end with a step so the last frame is drawn (the drawing buffer is preserved in auto mode).
 

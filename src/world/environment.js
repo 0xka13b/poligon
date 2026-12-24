@@ -1,6 +1,7 @@
+import { windAt } from './wind.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { noise1, clamp, lerp, smooth, DEG } from '../core/math.js';
+import { noise1, clamp, lerp, DEG } from '../core/math.js';
 import { patchShaders, FOG, ROOF } from './sky-fog.js';
 import { setupCascades, BODY_LAYER } from './sky-shadow.js';
 import { createSky } from './sky-dome.js';
@@ -88,10 +89,9 @@ export async function createEnvironment(ctx) {
     },
     /** m/s at a world position. Pass `out` to keep the vector: without it a pooled one is returned (valid for the next 15 calls). */
     windAt(pos, t = ctx.time, out = ring[ri++ & 15]) {
-      const mean = settings.data.wind ?? 0, x = pos?.x ?? 0, y = pos?.y ?? 1.5, z = pos?.z ?? 0, h = Math.max(0.3, y - ctx.world.groundHeight(x, z));
-      // gust fronts travel downwind; the direction wanders over minutes; log profile: calmer at the ground
-      const a = 0.35 + 0.9 * noise1(t * 0.011, 3) + 0.22 * noise1(t * 0.13 + x * 0.004, 4), s = t * 0.22 - (x * Math.cos(a) + z * Math.sin(a)) * 0.018, g = 1 + 0.38 * noise1(s, 1) + 0.2 * noise1(s * 3.7, 2) + 0.55 * smooth((noise1(s * 0.35, 5) - 0.35) / 0.5);
-      const v = Math.max(0, mean * g) * clamp(Math.log(h / 0.03 + 1) / Math.log(10 / 0.03), 0.3, 1.35); return out.set(Math.cos(a) * v, 0.06 * v * noise1(s * 2.3, 6), Math.sin(a) * v);
+      return ctx.net?.active
+        ? windAt(pos, ctx.net.serverTime + (t - ctx.time), out)
+        : windAt(pos, t, out, settings.data.wind ?? 0);
     },
     update(dt) {
       skyClock += dt; U.uTime.value = skyClock; const k = (0.0012 + 0.0004 * (settings.data.wind ?? 2)) * P.drift; U.uScroll.value.x -= k * dt; U.uScroll.value.y += k * 0.35 * dt;

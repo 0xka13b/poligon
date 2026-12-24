@@ -74,7 +74,7 @@ export function createHouseTargets(ctx, defs, base, hooks) {
     const hinge = d.mode === 'swing' ? 0.25 * (d.side ?? 1) : 0; pivot.position.set(hinge, d.mode === 'pop' ? 0.1 : 0.02, 0); mesh.position.set(-hinge, d.mode === 'pop' ? -0.08 : 0, 0); mesh.castShadow = mesh.receiveShadow = true; mesh.name = 'kh-target-' + (i + 1);
     const holes = new THREE.InstancedMesh(holeGeo, holeMat, MAX * 2); holes.count = 0; holes.frustumCulled = false; holes.visible = false; holes.receiveShadow = true; mesh.add(holes); pivot.add(mesh); root.add(pivot); base.root.add(root);
     base.stand(M4(d.x, root.position.y, d.z, yaw), d.mode ?? 'static', d.side ?? 1);
-    const collider = ctx.world.addCollider({ center: [d.x, root.position.y + 0.8, d.z], half: [0.2, 0.8, 0.06], yaw });
+    const collider = ctx.world.addCollider({ local: true, center: [d.x, root.position.y + 0.8, d.z], half: [0.2, 0.8, 0.06], yaw });
     const tgt = {
       id: 'kh-' + (i + 1), kind: 'paper', group: 'killhouse', name: threat ? 'Угроза' : 'Не стрелять', threat, room: d.room, mode: d.mode ?? 'static', distance: 0, position: new THREE.Vector3(d.x, root.position.y + BOARD_Y + 0.36, d.z), yaw, facing: new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)), mesh, root, hits: [], neutralised: false, active: true, isDown: false, fallMax: 1.5,
       onHit(hit) {
@@ -91,7 +91,7 @@ export function createHouseTargets(ctx, defs, base, hooks) {
       reset() { tgt.hits.length = 0; tgt.neutralised = false; holes.count = 0; holes.visible = false; anim.fall = -1; anim.down = false; anim.f = anim.fv = anim.wx = anim.wy = anim.x = anim.y = 0; anim.timer = -1; if (tgt.mode !== 'static') tgt.hide(true); else { tgt.isDown = false; tgt.active = true; } anim.pose(); },
     };
     const anim = { k: 0, v: 0, x: 0, y: 0, wx: 0, wy: 0, f: 0, fv: 0, fall: -1, down: false, timer: -1,
-      pose() { const pop = tgt.mode === 'pop', sw = tgt.mode === 'swing'; pivot.rotation.x = anim.x + (pop ? -anim.k * 1.5 : 0) - anim.f; pivot.rotation.y = anim.y + (sw ? anim.k * 1.75 * (d.side ?? 1) : 0); collider.off = anim.k > 0.4 || tgt.neutralised; },
+      pose() { const pop = tgt.mode === 'pop', sw = tgt.mode === 'swing'; pivot.rotation.x = anim.x + (pop ? -anim.k * 1.5 : 0) - anim.f; pivot.rotation.y = anim.y + (sw ? anim.k * 1.75 * (d.side ?? 1) : 0); collider.off = !!ctx.net?.active || anim.k > 0.4 || tgt.neutralised; },
       update(dt, inRoom) {
         if (anim.timer >= 0 && (anim.timer -= dt) < 0) tgt.expose(); else if (tgt.isDown && inRoom && anim.timer < 0 && !tgt.neutralised) anim.timer = d.delay ?? 0.25;
         const goal = tgt.isDown ? 1 : 0, busy = Math.abs(anim.k - goal) > 1e-4 || Math.abs(anim.v) > 1e-3 || anim.fall >= 0 || (anim.f > 0 && !anim.down) || Math.abs(anim.x) + Math.abs(anim.y) + Math.abs(anim.wx) + Math.abs(anim.wy) > 1e-4; if (!busy) return;

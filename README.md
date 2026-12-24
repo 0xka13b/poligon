@@ -2,7 +2,7 @@
 
 A first-person firing range in the browser, shot like body-camera footage. Built with three.js.
 
-**[Play it](https://poligon-ten.vercel.app)** (desktop, mouse and keyboard, a decent GPU). The interface is in Russian.
+**[Browser demo](https://poligon-ten.vercel.app)** (desktop, mouse and keyboard, a decent GPU). The demo may run an older build. The interface is in Russian.
 
 ![Firing line](docs/range.jpg)
 
@@ -13,7 +13,7 @@ A first-person firing range in the browser, shot like body-camera footage. Built
 - **Ballistics:** flight time, drop, drag, wind, penetration and ricochets. Magnified optics render a real second view.
 - **Range:** paper, steel, pop-ups, breakables, gongs out to 800 m, a kill house, a battlefield, eight timed drills.
 - **Bazaar:** a second map made for player against player, a desert town with three lanes and two sites. Pick it in the menu.
-- **Multiplayer:** free-for-all for up to 8 players over WebRTC, joined by link.
+- **Multiplayer:** free-for-all for up to 8 players per room, joined by link or code. A Node.js game server simulates movement and combat over WebSocket.
 - **Look and sound:** body camera, clean camera and night vision, four times of day. Models, textures and sounds are generated in code.
 
 ![Battlefield](docs/battlefield.jpg)
@@ -35,17 +35,26 @@ A first-person firing range in the browser, shot like body-camera footage. Built
 
 ## Run locally
 
+Use Node.js 22.13+ and npm.
+
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
-Then open http://localhost:5180. `npm run build` writes a static site to `dist`.
+Open http://localhost:5180. Vite runs the client and game server together. The browser opens a socket only when you create or join a room.
 
 `viewer.html?weapon=m4a1` shows a single gun. The scripts in `tools/` drive an installed Chrome for screenshots and checks, for example `node tools/smoke.mjs` while the dev server is running.
 
-## Multiplayer notes
+## Run the production server
 
-Players connect directly to each other, so people in a room can learn each other's IP addresses. Public relays are used only to set up the connection. There is no TURN server, so some networks cannot connect. Hits are decided by the shooter's browser and there is no anti-cheat: play with friends.
+```bash
+npm run build
+npm start
+```
 
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) and [docs/MAPS.md](docs/MAPS.md).
+Open http://127.0.0.1:8080. The same process serves `dist/`, WebSocket at `/ws` and a health check at `/healthz`. Set `HOST=0.0.0.0` to accept connections from other computers. For an invite link, open the game on an address the other players can reach.
+
+Rooms live in memory. Anyone with the six-character code can join while the room has space. The creator can leave without ending the match. The last player leaving closes the room. A static host alone supports solo play. Point the build at a running game server to enable multiplayer on a separate domain.
+
+See [multiplayer setup and tests](docs/MULTIPLAYER.md) for Docker, HTTPS, separate hosting, rules and limits. See [architecture](docs/ARCHITECTURE.md) and [maps](docs/MAPS.md) for the rest of the game.

@@ -1,9 +1,17 @@
-// node tools/test-net.mjs [dist] : two real pages of one browser play together. Loop link 0 ms, loop link 40/10/5, real WebRTC over public signalling. With `dist`: the production build in dist-check, WebRTC only.
-import { chromium } from 'playwright-core'; import { createServer } from 'node:http'; import { readFile, mkdir } from 'node:fs/promises'; import { extname, join } from 'node:path';
-const DIST = process.argv.includes('dist'), OUT = new URL('../net-shots/', import.meta.url).pathname, root = new URL('../dist-check/', import.meta.url).pathname; await mkdir(OUT, { recursive: true });
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.woff': 'font/woff' };
-const srv = DIST && createServer(async (q, r) => { try { const f = join(root, new URL(q.url, 'http://x').pathname.replace(/\/$/, '/index.html')); if (!f.startsWith(root)) throw 0; const d = await readFile(f); r.writeHead(200, { 'content-type': MIME[extname(f)] ?? 'application/octet-stream' }).end(d); } catch { r.writeHead(404).end(); } }).listen(0, '127.0.0.1'); if (srv) await new Promise((r) => srv.once('listening', r)); // a free port of its own
-const base = `http://${DIST ? `127.0.0.1:${srv.address().port}` : 'localhost:5185'}/index.html?auto&weapon=m4a1`; let bad = 0, T0;
+// npm run test:net — two Chrome pages connected to the real production server.
+import { placePlayer } from './test-host.mjs';
+import { once } from 'node:events';
+import WebSocket from 'ws';
+import { VERSION } from '../src/net/proto.js';
+import { chromium } from 'playwright-core';
+import { mkdir } from 'node:fs/promises';
+import { createGameServer } from '../server/http.js';
+const OUT = new URL('../net-shots/', import.meta.url).pathname;
+await mkdir(OUT, { recursive: true });
+const app = createGameServer();
+await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${app.server.address().port}/index.html?auto&weapon=m4a1&quality=low`;
+let bad = 0, T0;
 const ok = (c, m, x) => { console.log(c ? 'ok  ' : 'FAIL', m, x === undefined ? '' : JSON.stringify(x)); if (!c) bad++; }, info = (m, x) => console.log('    ', m, JSON.stringify(x)), zz = (ms) => new Promise((r) => setTimeout(r, ms));
 const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] }); T0 = Date.now();
 setTimeout(() => { console.log('TIMEOUT'); b.close().finally(() => process.exit(1)); }, 240000).unref();
@@ -17,24 +25,24 @@ function hook() {
   const up = G.net.update; G.net.update = (dt) => { up(dt); const q = G.peer(), p = G.player; G.lines = Math.max(G.lines, G.scene.getObjectByName('net:shots')?.geometry.instanceCount ?? 0); if (G.rec) G.track.push([wall(), p.position.x, p.position.z, p.yaw, q?.pose?.x ?? 0, q?.pose?.z ?? 0, q?.pose?.yaw ?? 0]); };
   G.audio.start(); G.real = G.pipeline.render; G.pipeline.render = () => G.scene.updateMatrixWorld();
 }
-const errs = [], open = async (cx, n, pos, extra = '') => { const p = await cx.newPage(); p.on('pageerror', (e) => errs.push(`${n} ${String(e.stack).slice(0, 300)}`)); p.on('console', (m) => { if (m.type() === 'error' && !/WebSocket|ERR_|relay|error from the audio device/i.test(m.text())) errs.push(`${n} ${m.text().slice(0, 300)}`); }); await p.goto(`${base}&pos=${pos}${extra}`); await p.waitForFunction(() => window.__ready, null, { timeout: 90000 }); await p.evaluate(hook); return p; };
+const errs = [], open = async (cx, n, pos, extra = '') => { const p = await cx.newPage(); p.on('pageerror', (e) => errs.push(`${n} ${String(e.stack).slice(0, 300)}`)); p.on('console', (m) => { if (m.type() === 'error' && !/error from the audio device/i.test(m.text())) errs.push(`${n} ${m.text().slice(0, 300)}`); }); await p.goto(`${base}&pos=${pos}${extra}`); await p.waitForFunction(() => window.__ready, null, { timeout: 90000 }); await p.evaluate(hook); return p; };
 const till = (p, f, a, t = 6000) => p.waitForFunction(f, a, { timeout: t, polling: 30 }).then(() => true, () => false);
 const st = (p) => p.evaluate(() => { const q = G.peer(), m = G.net.me; return { me: [m.hp, m.kills, m.deaths, m.alive], safe: m.safe, peer: q && [q.hp, q.kills, q.deaths, q.alive], log: G.log.splice(0).map(([n, e]) => [n, e.zone, e.dmg, e.kill]) }; });
-const full = (p) => p.evaluate(() => { const a = G.handling.ammo[G.handling.id]; a.mag = 28; }), tp = (p, x, z, yaw = 0) => p.evaluate(([x, z, y]) => G.player.teleport(x, z, y, 0), [x, z, yaw]), key = (p, k, on) => p.evaluate(([k, on]) => G.input.sim[on ? 'down' : 'up'](k), [k, on]);
+const tp = (...args) => placePlayer(app.game, ...args);
+const key = (p, k, on) => p.evaluate(([k, on]) => G.input.sim[on ? 'down' : 'up'](k), [k, on]);
 const aim = (p, dy) => p.evaluate((dy) => { const q = G.peer().pose, c = G.camera.position, dx = q.x - c.x, dz = q.z - c.z; G.player.yaw = Math.atan2(-dx, -dz); G.player.pitch = Math.atan2(q.y + dy - c.y, Math.hypot(dx, dz)); }, dy);
 /** dy: height above the feet, or 'leg' / 'head' ...: the middle of that hitbox */
-const shoot = async (p, dy) => { await full(p); if (typeof dy === 'string') await p.evaluate((part) => { const m = G.peer().avatar.hitboxes.find((h) => h.userData.part === part), v = new G.THREE.Vector3(); m.geometry.computeBoundingBox(); m.geometry.boundingBox.getCenter(v).applyMatrix4(m.matrixWorld).sub(G.camera.position); G.player.yaw = Math.atan2(-v.x, -v.z); G.player.pitch = Math.atan2(v.y, Math.hypot(v.x, v.z)); }, dy); else await aim(p, dy); await zz(120); await key(p, 'fire', 1); await zz(70); await key(p, 'fire', 0); await zz(350); };
+const shoot = async (p, dy) => { if (typeof dy === 'string') await p.evaluate((part) => { const m = G.peer().avatar.hitboxes.find((h) => h.userData.part === part), v = new G.THREE.Vector3(); m.geometry.computeBoundingBox(); m.geometry.boundingBox.getCenter(v).applyMatrix4(m.matrixWorld).sub(G.camera.position); G.player.yaw = Math.atan2(-v.x, -v.z); G.player.pitch = Math.atan2(v.y, Math.hypot(v.x, v.z)); }, dy); else await aim(p, dy); await zz(120); await key(p, 'fire', 1); await zz(70); await key(p, 'fire', 0); await zz(350); };
 const shots = (s) => s.log.filter((l) => l[0] === 'net:shot').length;
 const med = (a) => { a = [...a].sort((x, y) => x - y); return a.length ? +a[a.length >> 1].toFixed(1) : null; }, p95 = (a) => +[...a].sort((x, y) => x - y)[Math.floor(a.length * 0.95)]?.toFixed(1);
 const joined = async (A, B, t = 40000) => (await till(A, () => G.peer()?.pose, 0, t)) && (await till(B, () => G.peer()?.pose, 0, t));
-async function rejoin(A, B, q) { for (const p of [A, B]) await p.evaluate((q) => { G.net.leave(); for (const [k, v] of Object.entries(q)) G.query.set(k, v); }, q); await zz(200); const t = Date.now(), code = await A.evaluate(() => G.net.join()); await B.evaluate((c) => { G.net.join(c); }, code); const y = await joined(A, B); return [y, Date.now() - t]; }
 /** fire event on A to SHOT handler on B; true pose of A against the pose B draws, as a pure time shift */
 async function latency(A, B, name) {
   await tp(A, 20, -15); await tp(B, 20, -27, Math.PI); await zz(500); for (const p of [A, B]) await p.evaluate(() => { G.fired = []; G.heard = []; G.track = []; G.rec = true; });
   for (const k of ['right', 'left', 'right', 'left']) { await key(A, k, 1); await A.evaluate(() => { G.player.yaw += 0.2; }); await zz(650); await key(A, k, 0); }
   await zz(150); for (const p of [A, B]) await p.evaluate(() => { G.rec = false; }); const a = await A.evaluate(() => G.track), c = await B.evaluate(() => G.track);
   let best = [9, 0], n = 0; for (let s = 0; s < 300; s += 1) { let e = 0, i = 0; n = 0; for (const r of c) { const t = r[0] - s; while (i < a.length - 2 && a[i + 1][0] < t) i++; if (t < a[0][0] || a[i + 1][0] < t) continue; const k = (t - a[i][0]) / (a[i + 1][0] - a[i][0]), x = a[i][1] + (a[i + 1][1] - a[i][1]) * k; e += (x - r[4]) ** 2; n++; } e = Math.sqrt(e / n); if (e < best[0]) best = [e, s]; }
-  await full(A); await A.evaluate(() => { G.player.pitch = 0.5; G.handling.mode = 'auto'; }); for (let i = 0; i < 3; i++) { await key(A, 'fire', 1); await zz(300); await key(A, 'fire', 0); await zz(200); } await zz(300);
+  await A.evaluate(() => { G.player.pitch = 0.5; G.handling.mode = 'auto'; }); for (let i = 0; i < 3; i++) { await key(A, 'fire', 1); await zz(300); await key(A, 'fire', 0); await zz(200); } await zz(300);
   const f = await A.evaluate(() => G.fired), h = await B.evaluate(() => G.heard), d = f.length === h.length ? h.sort().map((t, i) => t - f[i]) : [];
   const more = await B.evaluate(() => { const q = G.peer(); return { rtt: +q.rtt.toFixed(1), buffer: +q.remote.delay.toFixed(1), lost: q.remote.lost, got: q.remote.count }; }), fps = (t) => Math.round((t.length - 1) / (t.at(-1)[0] - t[0][0]) * 1000);
   info(`${name}: shot event -> handler, ms`, { median: med(d), p95: p95(d), max: +Math.max(...d).toFixed(1), shots: `${h.length}/${f.length}` }); info(`${name}: pose, true on A -> drawn on B`, { ms: best[1], rmsErrorMm: +(best[0] * 1000).toFixed(1), samples: n, fpsA: fps(a), fpsB: fps(c), ...more });
@@ -43,15 +51,15 @@ async function latency(A, B, name) {
 
 try {
   const cx = await b.newContext({ viewport: { width: 1280, height: 720 } });
-  await cx.addInitScript(() => { const R = RTCPeerConnection; window.pcs = []; window.RTCPeerConnection = class extends R { constructor(...a) { super(...a); pcs.push(this); } }; });
-  const A = await open(cx, 'A', '20,-15,0,0', DIST ? '' : '&net=loop'), B = await open(cx, 'B', '20,-27,180,0', DIST ? '' : '&net=loop'); info('boot, s', (Date.now() - T0) / 1000);
-  const heavy = await A.evaluate(() => performance.getEntriesByType('resource').map((r) => r.name.split('/').pop()).filter((n) => /^(link|proto|remote|avatar|combat|trystero|dist)[-.]/.test(n))); ok(!heavy.filter((n) => !/^proto-/.test(n)).length, 'single player loads no multiplayer code but the lobby', heavy);
+  const A = await open(cx, 'A', '20,-15,0,0'), B = await open(cx, 'B', '20,-27,180,0');
+  info('boot, s', (Date.now() - T0) / 1000);
+  const heavy = await A.evaluate(() => performance.getEntriesByType('resource').map((r) => r.name.split('/').pop()).filter((n) => /^(link|proto|remote|avatar|combat|dist)[-.]/.test(n))); ok(!heavy.filter((n) => !/^proto-/.test(n)).length, 'single player loads no multiplayer code but the lobby', heavy);
   // ---- through the interface: create, type the code, Enter
   for (const p of [A, B]) { await p.evaluate(() => G.setState('menu', 'pause')); await p.waitForSelector('.nu-lobby', { state: 'visible' }); } let t = Date.now(); await A.getByRole('button', { name: 'Создать комнату' }).click(); await till(A, () => G.net.active, 0, 30000); const code = await A.evaluate(() => G.net.code);
   await B.locator('.nu-code').click(); const gun = await B.evaluate(() => G.handling.id); await B.keyboard.type(code.toLowerCase()); await B.keyboard.press('Enter'); ok(await joined(A, B), 'join by code, see each other', { code, ms: Date.now() - t }); ok(await B.evaluate((g) => G.state === 'menu' && G.handling.id === g && G.settings.state.current === g, gun), 'typing the code touches neither gun nor menu');
   for (const p of [A, B]) await p.evaluate(() => G.setState('play'));
   await B.keyboard.down('Tab'); await zz(80); ok(await B.evaluate(() => !document.querySelector('.nu-board').hidden && G.state === 'play'), 'Tab: scoreboard, not gunsmith'); await B.keyboard.up('Tab');
-  if (DIST) await latency(A, B, 'WebRTC, first seconds in the room'); else { await latency(A, B, 'loop 0, first seconds in the room'); await latency(A, B, 'loop 0'); const [y, ms] = await rejoin(A, B, { lat: 40, jit: 10, loss: 5 }); ok(y, 'loop 40/10/5 joins', ms); await latency(A, B, 'loop 40'); }
+  await latency(A, B, 'WebSocket');
 
   // ---- what one sees of the other
   const same = async (m) => { await zz(450); const [a, c] = [await A.evaluate(() => { const p = G.player; return [p.position.x, p.position.y, p.position.z, p.yaw, p.pitch, p.stance, G.handling.id]; }), await B.evaluate(() => { const q = G.peer().pose; return [q.x, q.y, q.z, q.yaw, q.pitch, ['stand', 'crouch', 'prone'][q.stance], q.weapon]; })]; const d = Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]), w = Math.abs(Math.sin((a[3] - c[3]) / 2)) * 2; ok(d < 0.02 && w < 0.01 && Math.abs(a[4] - c[4]) < 0.01 && a[5] === c[5] && a[6] === c[6], m, { mm: +(d * 1000).toFixed(1), stance: c[5], weapon: c[6] }); };
@@ -68,23 +76,34 @@ try {
   // ---- a wall between them
   const wall = await A.evaluate(() => { const V = G.THREE.Vector3, o = new V(), d = new V(), free = (x, z, y) => G.player.collision.clear(x, z, y + 0.1, y + 1.9, 0.5); G.player.collision.sync(); for (let z = -14; z > -80; z -= 2) for (let x = -40; x < 60; x += 2) { const y = G.world.groundHeight(x, z), y2 = G.world.groundHeight(x, z - 10); if (Math.abs(y - y2) > 0.4 || !free(x, z, y) || !free(x, z - 10, y2)) continue; let all = true, m; for (const [h, s] of [[0.5, 0], [1.2, 0], [1.6, 0], [1.2, 0.35], [1.2, -0.35]]) { m = G.world.raycast(o.set(x + s, y + h, z), d.set(0, 0, -1), 9.4, (q) => !q.userData.peer); if (!m || m.object.name.startsWith('terrain') || !(m.object.userData.thickness > 0.35)) { all = false; break; } } if (all) return [x, z, m.object.name, m.surface, String(m.object.userData.thickness), +m.distance.toFixed(1)]; } return null; });
   if (wall) { await tp(A, wall[0], wall[1]); await tp(B, wall[0], wall[1] - 10, Math.PI); await zz(700); await shoot(A, 1.15); await shoot(A, 1.6); await shoot(A, 1.15); c = await st(B); ok(c.me[0] === 100 && shots(c) === 3, 'a wall stops bullets', [wall, c.me[0]]); } else ok(false, 'no wall found for the test');
-  // ---- garbage
-  await tp(A, 20, -15); await tp(B, 20, -27, Math.PI); await st(B); await A.evaluate(() => { const w = G.peer().link.wire; for (let i = 0; i < 1500; i++) { const n = 1 + Math.floor(Math.random() * 40), u = crypto.getRandomValues(new Uint8Array(n)); if (i % 2) u[0] = 1 + i % 8; if (u[0] === 3 || u[0] === 4 || u[0] === 7 || u[0] === 8) u[0] = 9; /* well-formed HIT, DEATH and PONG are legal */ (i % 3 ? w.fast : w.sure)(u.buffer); } }); await zz(1200); c = await st(B); ok(c.me[0] === 100 && c.me[3] && await B.evaluate(() => { const q = G.peer(); return !!q && Object.values(q.pose).every((v) => typeof v !== 'number' || Number.isFinite(v)); }), 'garbage packets are ignored'); await zz(1500); await same('and the game goes on');
+  // Client edits to the predicted feet do not move the server-side body.
+  await tp(A, 20, -15); await tp(B, 20, -27, Math.PI);
+  await A.evaluate(() => G.player.teleport(70, -80));
+  ok(await till(A, () => Math.abs(G.player.position.x - 20) < 0.1), 'server corrects client teleport');
   // ---- leave and return
   const left = await A.evaluate(() => [G.net.me.kills, G.net.me.deaths]), room = await A.evaluate(() => G.net.code); await B.evaluate(() => G.net.leave()); ok(await till(A, () => !G.net.peers.size && !G.world.shootables.some((m) => m.userData.peer)), 'leaving takes the body away'); t = Date.now(); await B.evaluate((c) => { G.net.join(c); }, room); ok(await joined(A, B), 'back in the room', { ms: Date.now() - t }); ok(JSON.stringify((await st(B)).peer.slice(1, 3)) === JSON.stringify(left), 'with the score kept', left);
 
-  // ---- real WebRTC
-  if (!DIST) { const [y, ms] = await rejoin(A, B, { net: 'rtc' }); ok(y, 'WebRTC joins over public signalling', { ms }); await latency(A, B, 'WebRTC'); }
-  const bytes = async (m) => { const get = () => A.evaluate(async () => { let o = null; for (const pc of pcs) if (pc.connectionState === 'connected') for (const s of (await pc.getStats()).values()) if (s.type === 'transport') o = [s.bytesSent + s.packetsSent * 28, s.bytesReceived + s.packetsReceived * 28, s.packetsSent, performance.now()]; return o; }), x = await get(); await zz(2500); const y = await get(), s = (y[3] - x[3]) / 1000; info(`traffic per peer with IP and UDP headers, ${m}`, { upKBs: +((y[0] - x[0]) / s / 1000).toFixed(1), downKBs: +((y[1] - x[1]) / s / 1000).toFixed(1), packetsUp: Math.round((y[2] - x[2]) / s) }); };
-  await key(A, 'ads', 0); await key(A, 'left', 1); await bytes('A walks, B stands'); await key(A, 'left', 0); await zz(500); await bytes('both stand');
-  await zz(1600); await tp(A, 20, -15); await tp(B, 20, -22, Math.PI + 0.35); await zz(600); await key(A, 'ads', 1); await zz(700); await st(B); await A.evaluate(() => { G.handling.mode = 'semi'; }); await shoot(A, 1.15); c = await st(B); ok(c.me[0] < 100, 'WebRTC: a hit takes health', c.me[0]); await key(A, 'ads', 0);
+  await tp(A, 20, -15); await tp(B, 20, -22, Math.PI + 0.35); await zz(600);
   // ---- the picture
-  const pic = async (p, n) => { await p.evaluate(() => { G.pipeline.render = G.real; }); await zz(1200); await p.evaluate(() => { G.manual = true; }); await p.screenshot({ path: `${OUT}${DIST ? 'dist-' : ''}${n}.jpg`, quality: 88, type: 'jpeg' }); await p.evaluate(() => { G.manual = false; G.pipeline.render = () => G.scene.updateMatrixWorld(); }); };
-  await aim(A, 1.3); await key(B, 'fire', 0); await pic(A, 'a-sees-b'); if (!DIST) { await A.evaluate(() => G.player.setStance('crouch')); await aim(B, 1.0); await zz(700); await pic(B, 'b-sees-a-crouch'); await A.evaluate(() => G.player.setStance('stand')); }
+  const pic = async (p, n) => { await p.evaluate(() => { G.pipeline.render = G.real; }); await zz(1200); await p.evaluate(() => { G.manual = true; }); await p.screenshot({ path: `${OUT}${n}.jpg`, quality: 88, type: 'jpeg' }); await p.evaluate(() => { G.manual = false; G.pipeline.render = () => G.scene.updateMatrixWorld(); }); };
+  await aim(A, 1.3); await key(B, 'fire', 0); await pic(A, 'a-sees-b');
+  await A.evaluate(() => G.player.setStance('crouch')); await aim(B, 1.0); await zz(700); await pic(B, 'b-sees-a-crouch'); await A.evaluate(() => G.player.setStance('stand'));
 
-  if (!DIST) { // ---- frame cost with 0, 1 and 7 players: six walkers from page B over the loop link
-    await rejoin(A, B, { net: 'loop', lat: 0, jit: 0, loss: 0 }); await tp(A, 20, -12); await tp(B, 20, -20, Math.PI); await B.evaluate(async (code) => { const L = await import('/src/net/link.js'), P = await import('/src/net/proto.js'), R = await import('/src/net/remote.js'), W = ['ak74m', 'awm', 'mp5', 'g17', 'r870', 'm249']; for (let i = 0; i < 6; i++) { const l = await L.createLoopLink({ code, onPeer: (p) => l.sendSure(P.encodeHello({ nick: 'Бот ' + i, weapon: W[i] }), p.id) }), o = R.newPose(); let s = 0; Object.assign(o, { weapon: W[i], moving: 0.6 }); setInterval(() => { const t = performance.now() / 1000 + i; o.x = 20 + (i - 2.5) * 1.8 + Math.sin(t); o.z = -22 - (i % 3) * 3; o.y = G.world.groundHeight(o.x, o.z); o.vx = Math.cos(t); o.yaw = Math.PI + Math.sin(t * 0.7); s = (s + 1) & 65535; l.sendFast(P.encodePose(o, s, performance.now())); }, 16); } }, await A.evaluate(() => G.net.code)); const seven = await till(A, () => G.net.peers.size === 7 && [...G.net.peers.values()].every((q) => q.pose), 0, 20000);
-    ok(seven, 'eight players in the room'); await zz(500); const cost = await A.evaluate(async () => { G.manual = true; G.pipeline.render = G.real; G.player.pitch = -0.05; G.player.yaw = 0; const all = [...G.net.peers], gl = G.renderer.getContext(), px = new Uint8Array(4), out = {}, up = G.net.update; let net = 0; G.net.update = (d) => { const t = performance.now(); up(d); net = performance.now() - t; }; const T = { 0: [[], []], 1: [[], []], 7: [[], []] }; for (let r = 0; r < 24; r++) for (const n of [0, 1, 7]) { G.net.peers.clear(); all.forEach(([id, q], i) => { if (i < n) G.net.peers.set(id, q); q.avatar.root.visible = i < n; }); await new Promise((r) => setTimeout(r, 0)); for (let i = 0; i < 4; i++) { const t = performance.now(); G.step(1); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); if (i) { T[n][0].push(performance.now() - t); T[n][1].push(net); } } if (r === 0) (out.calls ??= {})[n] = G.renderer.info.render.calls; } const m = (a, k = 0.5) => +a.sort((x, y) => x - y)[Math.floor(a.length * k)].toFixed(2); for (const n of [0, 1, 7]) out[n] = { frame: m(T[n][0]), frameP20: m(T[n][0], 0.2), netCpu: m(T[n][1]) }; for (const [id, q] of all) G.net.peers.set(id, q); await new Promise((r) => setTimeout(r, 300)); G.step(2); return out; }); info('frame with 0, 1, 7 other players, ms (with GPU wait)', cost); await A.screenshot({ path: OUT + 'eight.jpg', quality: 85, type: 'jpeg' });
+  const extra = [];
+  for (let i = 0; i < 6; i++) {
+    const ws = new WebSocket(`ws://127.0.0.1:${app.server.address().port}/ws`);
+    await once(ws, 'open');
+    ws.send(JSON.stringify({ type: 'join', version: VERSION, nick: 'Бот ' + i, code: room }));
+    await once(ws, 'message');
+    extra.push(ws);
   }
+  ok(await till(A, () => G.net.peers.size === 7 && [...G.net.peers.values()].every(q => q.pose)), 'all eight slots visible');
+  for (const ws of extra) ws.close();
+  ok(await till(A, () => G.net.peers.size === 1), 'six simultaneous departures');
+  await A.evaluate(() => G.drills.start('rack'));
+  ok(await till(A, () => Math.abs(G.player.position.x + 3.6) < 0.1), 'server authorizes a drill start');
+  await A.evaluate(() => G.drills.stop());
+  await app.close();
+  ok(await till(A, () => !G.net.active && G.net.status === 'failed' && !G.net.peers.size), 'server disconnect returns to solo');
   ok(!errs.length, 'no errors on either page', errs.length ? [...new Set(errs)].slice(0, 6) : undefined);
-} catch (e) { ok(false, String(e.stack).slice(0, 700)); console.log(errs.slice(0, 5)); } finally { await b.close(); srv && srv.close(); } console.log(bad ? `${bad} FAILED` : 'all passed', (Date.now() - T0) / 1000, 's'); process.exit(bad ? 1 : 0);
+} catch (e) { ok(false, String(e.stack).slice(0, 700)); console.log(errs.slice(0, 5)); } finally { await b.close(); await app.close(); } console.log(bad ? `${bad} FAILED` : 'all passed', (Date.now() - T0) / 1000, 's'); process.exit(bad ? 1 : 0);

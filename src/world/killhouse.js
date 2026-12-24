@@ -257,7 +257,7 @@ export async function buildKillhouse(ctx) {
   const house = {
     rooms: ROOMS, start: { x: -30.3, z: -32, yaw: Math.PI / 2 }, targets, door, active: false, room: null,
     roomAt(x, z) { for (const r of ROOMS) if (x > r.x[0] && x < r.x[1] && z > r.z[0] && z < r.z[1]) return r; return null; },
-    reset() { for (const t of targets) t.reset(); door.reset(); },
+    reset() { for (const t of targets) t.reset(); if (!ctx.net?.active) door.reset(); },
     begin() { house.reset(); house.active = true; }, end() { house.active = false; },
   };
   ctx.killhouse = house; let registered = false, look = null;
@@ -279,8 +279,11 @@ function makeDoor(ctx, root, w, atlas, sounds) {
   const d = new Decals(atlas), R = rng(8); for (let i = 0; i < 34; i++) for (const s of [-1, 1]) d.at('pock' + R.int(0, 7), [s * 0.018, 0.75 + R() * 1.0, W0 * (0.3 + R() * 0.6)], [s, 0, 0], [0, 1, 0], 0.04 + R() * 0.025, null, { off: 0.0165 * +(R() < 0) + 0.002 }); d.at('boot', [0.018, 0.86, W0 * 0.72], [1, 0, 0], [0, 1, 0], 0.115, null, { rot: 0.25, off: 0.0024 }); d.at('boot', [0.018, 0.78, W0 * 0.6], [1, 0, 0], [0, 1, 0], 0.115, null, { rot: -0.3, off: 0.0024 });
   d.build(pivot, new THREE.MeshStandardMaterial({ map: atlas.tex, vertexColors: true, transparent: true, depthWrite: false, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 }), 'kh-door-decals');
   const steel = new THREE.MeshStandardMaterial({ color: '#4b4a46', metalness: 0.75, roughness: 0.5 }); for (const s of [-1, 1]) { const h = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.008, 8, 18, Math.PI), steel); h.rotation.set(0, s > 0 ? 0 : Math.PI, -Math.PI / 2); h.position.set(s * 0.03, 1.02, W0 - 0.1); h.castShadow = true; pivot.add(h); } for (const y of [0.32, 1.78]) { const h = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.11, 10), steel); h.position.set(0.026, y, 0.0); pivot.add(h); }
-  const collider = ctx.world.addCollider({ center: [w.at, 1.05, o.c], half: [0.05, 1.05, o.w / 2], yaw: 0 }), pos = new THREE.Vector3(w.at, 1.1, o.c); let a = 0, v = 0, goal = 0, hinted = false;
-  const door = { position: pos, get open() { return Math.abs(goal) > 0.1; }, set(dir, kick = 0) { goal = dir * 1.72; v += dir * (2.2 + kick); sounds.play(kick > 1 ? 'kick' : dir ? 'creak' : 'shut', pos); ctx.bus.emit('killhouse:door', { open: dir !== 0, pos }); }, reset() { a = v = goal = 0; pivot.rotation.y = 0; collider.off = false; },
+  const collider = ctx.world.addCollider({ door: true, center: [w.at, 1.05, o.c], half: [0.05, 1.05, o.w / 2], yaw: 0 }), pos = new THREE.Vector3(w.at, 1.1, o.c); let a = 0, v = 0, goal = 0, hinted = false;
+  const door = { position: pos, get open() { return Math.abs(goal) > 0.1; }, set(dir, kick = 0, remote = false) {
+      if (remote && dir === Math.sign(goal)) return;
+      if (!remote && ctx.net?.active) ctx.bus.emit('door:request', { open: !!dir });
+      goal = dir * 1.72; v += dir * (2.2 + kick); sounds.play(kick > 1 ? 'kick' : dir ? 'creak' : 'shut', pos); ctx.bus.emit('killhouse:door', { open: dir !== 0, pos }); }, reset() { a = v = goal = 0; pivot.rotation.y = 0; collider.off = false; },
     update(dt) {
       const p = ctx.player; if (p && p.position.y < 1.5) { const dx = p.position.x - w.at, dz = p.position.z - o.c, near = Math.abs(dz) < 0.75 && Math.abs(dx) < 1.9, dir = dx > 0 ? 1 : -1;
         if (near && !door.open) { const fx = -Math.sin(p.yaw), facing = fx * -dir > 0.35; if (facing && !hinted) { hinted = true; ctx.bus.emit('toast', { text: 'G: открыть дверь. Или просто толкните её', kind: 'hint' }); } if (facing && ctx.input.pressed('interact')) door.set(dir); else if (Math.abs(dx) < 0.62 && facing && ctx.input.held('forward')) door.set(dir, p.sprinting ? 5 : 1); }
