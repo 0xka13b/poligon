@@ -13,21 +13,31 @@ for (let i = 0; i < 5000; i++) {
 }
 const d = { x: 0.36, y: -0.48, z: -0.8 }, s = P.decodeShot(V(P.encodeShot({ weapon: 'ak74m', suppressed: true, origin: { x: 1.234, y: 1.6, z: -9.87 }, dir: d }, 1234.5)));
 assert.equal(s.tick, 12345); assert.equal(s.weapon, 'ak74m'); assert.equal(s.suppressed, true); near(s.origin.x, 1.234, 0.0026, 'o'); near(Math.hypot(s.dir.x - d.x, s.dir.y - d.y, s.dir.z - d.z), 0, 5e-5, 'dir');
-assert.deepEqual(P.decodeHit(V(P.encodeHit({ zone: 'limb', dmg: 33.4, weapon: 'awm', distance: 87.26 }))), { zone: 'limb', dmg: 33, weapon: 'awm', distance: 87.3 });
-const k = P.decodeDeath(V(P.encodeDeath({ killer: 'abc', zone: 'head', weapon: 'g17', distance: 12, dir: { x: 0, y: 0, z: -1 } }))); assert.equal(k.killer, P.uid('abc')); assert.equal(k.zone, 'head'); near(k.dir.z, -1, 1e-6, 'dz');
-const k0 = P.decodeDeath(V(P.encodeDeath({ killer: null, zone: 'torso', weapon: 'g17' }))); assert.equal(k0.killer, 0); assert.equal(k0.dir, null);
-const sp = P.decodeSpawn(V(P.encodeSpawn({ x: -40, y: 2, z: -100, yaw: -1 }))); near(sp.x, -40, 0.003, 'sx'); near(wrap(sp.yaw), -1, 1e-4, 'syaw');
-assert.deepEqual(P.decodeHello(V(P.encodeHello({ nick: ' Стрелок\u202e\n 42 очень длинный', weapon: 'mp5', kills: 7, deaths: 70000 }))), { version: P.VERSION, weapon: 'mp5', kills: 7, deaths: 65535, nick: 'Стрелок 42 оче' });
-assert.equal(P.decodeHello(V(P.encodeHello({ nick: '😀'.repeat(30), weapon: 'mp5', kills: 0, deaths: 0 }))).nick, '😀'.repeat(14)); assert.deepEqual(P.decodeHello(V(P.encodeHello({ nick: 'x', version: 9 }))), { version: 9 });
-assert.deepEqual(P.decodePing(V(P.encodePing(4e9))), { t: 4e9 }); assert.deepEqual(P.decodePong(V(P.encodePong(1, 4e9))), { echo: 1, t: 4e9 });
-P.encodePose({ ...newPose(), x: NaN, yaw: NaN, vx: Infinity, hp: undefined }, 0, 0); // never throws
-
-// ---- malformed: wrong length, wrong type, random bytes
-const good = [P.encodePose(newPose(), 1, 1).slice(0), P.encodeShot({ weapon: 'm4a1', origin: d, dir: d }, 1), P.encodeHit({ zone: 'head', dmg: 5, weapon: 'm4a1' }), P.encodeDeath({ killer: 'a', zone: 'head', weapon: 'm4a1' }), P.encodeSpawn({ x: 0, y: 0, z: 0 }), P.encodeHello({ nick: 'a', weapon: 'm4a1' }), P.encodePing(1), P.encodePong(1, 1)];
-const dec = [(v) => P.decodePose(v, newPose()), P.decodeShot, P.decodeHit, P.decodeDeath, P.decodeSpawn, P.decodeHello, P.decodePing, P.decodePong];
+assert.equal(P.cleanNick(' Стрелок\u202e\n 42 очень длинный'), 'Стрелок 42 оче');
+assert.equal(P.cleanNick('😀'.repeat(30)), '😀'.repeat(14));
+const cmd = { seq: 456, life: 17, dt: 0.016, yaw: -1, pitch: 0.4, stance: 1, keys: 1025, ads: 0.7, jump: true, light: true };
+const shot = { weapon: 'm4a1', origin: d, dir: d };
+const input = P.decodeInput(V(P.encodeInput(cmd, shot)));
+for (const key of ['seq', 'life', 'dt', 'pitch', 'stance', 'keys', 'jump', 'light']) assert.equal(input[key], cmd[key]);
+near(input.yaw, cmd.yaw, 0.0001, 'input yaw');
+near(input.ads, cmd.ads, 0.003, 'input ads');
+assert.equal(input.shot.weapon, shot.weapon);
+assert.equal(P.readShotEvent(V(P.shotEvent(1, shot, 13))).id, 1);
+const players = new Map([1, 2, 3].map(id => [id, { id, ack: id + 5, life: 3, rtt: 24, pose: { ...newPose(), x: id * 10 } }]));
+const snapshot = P.encodeSnapshot(players, 42, 100);
+let seen = 0;
+P.readSnapshot(V(snapshot), (id, ack, life, rtt, v) => {
+  const pose = newPose(); assert.ok(P.decodePose(v, pose)); seen++;
+  assert.deepEqual([id, ack, life, rtt, pose.seq, pose.x], [seen, seen + 5, 3, 24, 42, seen * 10]);
+});
+assert.equal(seen, 3);
+P.readSnapshot(new DataView(snapshot, 0, snapshot.byteLength - 1), () => assert.fail('partial snapshot'));
+P.encodePose({ ...newPose(), x: NaN, yaw: NaN, vx: Infinity, hp: undefined }, 0, 0);
+const good = [P.encodePose(newPose(), 1, 1).slice(0), P.encodeShot(shot, 1), P.encodeInput(cmd), P.shotEvent(2, shot, 1)];
+const dec = [(v) => P.decodePose(v, newPose()), P.decodeShot, P.decodeInput, P.readShotEvent];
 good.forEach((b, i) => { for (let n = 0; n < b.byteLength; n++) assert.ok(!dec[i](new DataView(b.slice(0, n))), `short ${i}/${n}`); const long = new Uint8Array(b.byteLength + 1); long.set(new Uint8Array(b)); assert.ok(!dec[i](new DataView(long.buffer))); dec.forEach((f, j) => { if (j !== i) assert.ok(!f(V(b)), `type ${i}/${j}`); }); });
 const finite = (o) => Object.values(o).every((x) => (x && typeof x === 'object' ? finite(x) : typeof x !== 'number' || Number.isFinite(x))); let accepted = 0;
-for (let n = 0; n < 200000; n++) { const i = n % 8, b = new Uint8Array(good[i].byteLength + (i === 5 ? n % 40 : 0)); for (let j = 0; j < b.length; j++) b[j] = rnd() * 256; b[0] = i + 1; if (i === 5 && n % 3) { b[1] = P.VERSION; b[8] = b.length - 9; } const o = newPose(), r = i ? dec[i](new DataView(b.buffer)) : P.decodePose(new DataView(b.buffer), o) && o; if (r) { accepted++; assert.ok(finite(r)); if (r.nick !== undefined) assert.ok([...r.nick].length <= 14); } }
+for (let n = 0; n < 200000; n++) { const i = n % good.length, b = new Uint8Array(good[i].byteLength); for (let j = 0; j < b.length; j++) b[j] = rnd() * 256; b[0] = new Uint8Array(good[i])[0]; const o = newPose(), r = i ? dec[i](new DataView(b.buffer)) : P.decodePose(new DataView(b.buffer), o) && o; if (r) { accepted++; assert.ok(finite(r)); if (r.nick !== undefined) assert.ok([...r.nick].length <= 14); } }
 
 // ---- sequence and clock wrap
 assert.equal(P.seqDiff(2, 65534), 4); assert.equal(P.seqDiff(65534, 2), -4); near(P.tickDiff(5, 2 ** 32 - 5), 1, 1e-9, 'tick');

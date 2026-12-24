@@ -182,7 +182,7 @@ export function createMenu(ctx, root) {
   progress(0, '');
   return {
     show(visible, m) {
-      if (!visible) { if (mode === 'start') home(); if (ctx.state === 'play') played = true; live++; shown = false; root.hidden = true; delete wrap.dataset.reveal; return; }
+      if (!visible) { if (mode === 'start' && !ctx.net?.active) home(); if (ctx.state === 'play') played = true; live++; shown = false; root.hidden = true; delete wrap.dataset.reveal; return; }
       mode = m ?? (played ? 'pause' : 'start'); shown = true; root.hidden = false; const boot = wrap.dataset.mode === 'boot'; if (boot) wrap.dataset.reveal = ''; wrap.dataset.mode = mode; attempt++;
       const h = $('.m-title'), t = mode === 'pause' ? 'ПАУЗА' : TITLE; h.innerHTML = word(t); h.setAttribute('aria-label', t[0] + t.slice(1).toLowerCase());
       page = 'home'; wrap.dataset.page = 'home'; $('.m-page').innerHTML = ''; sync(); document.activeElement?.blur?.();

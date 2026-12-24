@@ -9,7 +9,7 @@ The game has two maps. A page shows one of them; changing the map reloads the pa
 
 ## Switching
 
-`src/maps/maps.js` is the only place that knows map ids, room codes and links. Codes that start with **B** are bazaar rooms, all others are range rooms, so a code or a link always leads to the right map. `travel(id)` changes the map and keeps the other query parameters. Useful in development: `?map=bazaar&auto&weapon=m4a1&pos=x,z,yaw,pitch&time=night`.
+The browser and server share map IDs and the room code format in `src/maps/room.js`. The browser builds links in `src/maps/maps.js`. Codes that start with **B** are bazaar rooms, all others are range rooms, so a code or a link always leads to the right map. `travel(id)` changes the map and keeps the other query parameters. Useful in development: `?map=bazaar&auto&weapon=m4a1&pos=x,z,yaw,pitch&time=night`.
 
 `src/main.js` loads one map module, which exports `createMap()`, `createDrills()` and `build(ctx, step)`. The rest of the game reads `ctx.map`:
 
@@ -23,7 +23,7 @@ The game has two maps. A page shows one of them; changing the map reloads the pa
 
 `src/maps/bazaar/plan.js` is plain data in metres: north is -Z, y is absolute, rectangles sit on a 0.5 m grid. `FLOORS` (flat, sloped or stairs; the later one wins), `ROOFS`, `TOPS` (parapets and ledges), `MASSES` (building heights), `PROPS`, `SPAWNS`, `ZONES`. Walls (`WALLS`, `FACES`) and all their colliders are derived from it, so moving a wall means changing a floor rectangle. A ledge up to 1.15 m can be climbed from the ground, about 1.55 m with a jump.
 
-After any change run `node tools/test-map.mjs --node` (seconds, no browser).
+After any change run `node tools/test-map.mjs --node`. The game server reads the plan directly. Run `npm run bake:map` after changing additional colliders in zone builders.
 
 ## Dressing
 
@@ -52,7 +52,7 @@ export default function build(ctx, plan, kit) {
 
 ## Tests
 
-The dev server must be running, except for `--node`.
+Run `npm run dev` for standalone browser checks. The multiplayer tests start a temporary server automatically.
 
 | Command | Checks |
 |---|---|

@@ -1,12 +1,8 @@
 /** Which map this page is, and how rooms, links and reloads name it. Knows nothing about the game: it runs before anything loads. */
-export const MAPS = {
-  range: { id: 'range', name: 'Полигон', title: 'ПОЛИГОН', kind: 'стрельбище' },
-  bazaar: { id: 'bazaar', name: 'Базар', title: 'БАЗАР', kind: 'PvP' },
-};
+import { MAPS, mapOfCode } from './room.js';
+export { MAPS, mapOfCode };
 const Q = new URLSearchParams(location.search), GO = 'poligon.go';
 export const MAP_ID = Q.get('map') === 'bazaar' ? 'bazaar' : 'range';
-/** the first letter of a room code is its map: B is the bazaar, everything else the range */
-export const mapOfCode = (code) => (/^b/i.test(code ?? '') ? 'bazaar' : 'range');
 export const mapLabel = (id) => (MAPS[id].kind === 'PvP' ? `${MAPS[id].name}, PvP` : MAPS[id].name);
 /** what is sent to a friend: no test or display parameters of the sender */
 export const inviteUrl = (code) => `${location.origin}${location.pathname}${mapOfCode(code) === 'bazaar' ? '?map=bazaar' : ''}#room=${code}`;

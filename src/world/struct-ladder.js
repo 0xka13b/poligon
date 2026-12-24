@@ -5,14 +5,14 @@ export function ladder(p, foot, head, out, floor) {
   const a = p.world(...foot), b = p.world(...head), o = p.world(out[0], 0, out[1]).sub(p.world(0, 0, 0)).normalize();
   LADDERS.push({ ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, ox: o.x, oz: o.z, top: p.world(0, floor, 0).y });
 }
-export function createLadders(ctx) {
+export function createLadders(ctx, list = LADDERS) {
   let on = null, y = 0, rung = 0;
   const at = (L, h) => { const t = Math.min(1, Math.max(0, (h - L.ay) / (L.by - L.ay))); return [L.ax + (L.bx - L.ax) * t + L.ox * GAP, L.az + (L.bz - L.az) * t + L.oz * GAP]; };
-  return { list: LADDERS, get active() { return !!on; }, update(dt) {
+  return { list, get active() { return !!on; }, update(dt) {
     const p = ctx.player, I = ctx.input; if (!p || ctx.state !== 'play' || !(dt > 0)) return; if (p.vaulting) { on = null; return; }
     const P = p.position, f = (I.held('forward') ? 1 : 0) - (I.held('back') ? 1 : 0), fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
     if (!on) { if (!f || p.stance === 'prone') return;
-      for (const L of LADDERS) {
+      for (const L of list) {
         const [x, z] = at(L, P.y), dx = P.x - x, dz = P.z - z, side = Math.abs(dx * L.oz - dz * L.ox), along = dx * L.ox + dz * L.oz, face = -(fx * L.ox + fz * L.oz); if (side > 0.34) continue;
         if (P.y < L.top - 0.3 && P.y > L.ay - 0.3) { if (along < 0.22 && along > -0.3 && face * f > 0.45) { on = L; y = Math.max(P.y, L.ay); } } // from below, or caught in passing
         else if (Math.abs(P.y - L.top) < 0.45 && along > -0.32 && along < 0.5 && face * f < -0.45) { on = L; y = L.top - 0.05; } // over the edge

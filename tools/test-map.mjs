@@ -1,7 +1,7 @@
 // node tools/test-map.mjs [--node]: is the bazaar a playable map? Flood fill with the player's own collision, ways into zones, traps, spawns, route times, sightlines, then real walks with real keys.
 // --net: two pages in one room instead (map switch, code, kill, respawn on a listed place).
 // --node: the geometry checks alone, straight from plan.js, without a browser. Always writes shots/map-plan.svg; with a browser also shots/map-plan.png.
-import { writeFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url';
+import { writeFileSync, mkdirSync } from 'node:fs'; import { fileURLToPath } from 'node:url';
 const NODE = process.argv.includes('--node'); let bad = 0; const ok = (c, m, x) => { console.log(c ? 'ok  ' : 'FAIL', m, x === undefined ? '' : JSON.stringify(x)); if (!c) bad++; }, info = (m, x) => console.log('    ', m, x === undefined ? '' : JSON.stringify(x));
 
 /** Runs in node or in the page. los(ax,ay,az, bx,by,bz): nothing solid in between. */
@@ -73,6 +73,7 @@ function report(r) {
 }
 
 const SHOTS = fileURLToPath(new URL('../shots/', import.meta.url)), plan = await import('../src/maps/bazaar/plan.js');
+mkdirSync(SHOTS, { recursive: true });
 if (NODE) {
   const { createCollision } = await import('../src/player/collision.js'), colliders = plan.colliders().map((c) => ({ yaw: 0, off: false, ...c, cos: Math.cos(c.yaw ?? 0), sin: Math.sin(c.yaw ?? 0) })), col = createCollision({ colliders }); col.sync();
   const los = (ax, ay, az, bx, by, bz) => { const dx = bx - ax, dy = by - ay, dz = bz - az; for (const c of colliders) { const ox = ax - c.center[0], oz = az - c.center[2], O = [ox * c.cos - oz * c.sin, ay - c.center[1], ox * c.sin + oz * c.cos], D = [dx * c.cos - dz * c.sin, dy, dx * c.sin + dz * c.cos]; let a = 0, b = 1; for (let k = 0; k < 3 && a <= b; k++) { if (Math.abs(D[k]) < 1e-9) { if (Math.abs(O[k]) > c.half[k]) b = -1; continue; } const t1 = (-c.half[k] - O[k]) / D[k], t2 = (c.half[k] - O[k]) / D[k]; a = Math.max(a, Math.min(t1, t2)); b = Math.min(b, Math.max(t1, t2)); } if (a <= b) return false; } for (let k = 1; k < 40; k++) if (ay + dy * k / 40 < plan.groundHeight(ax + dx * k / 40, az + dz * k / 40) - 0.02) return false; return true; };
@@ -80,7 +81,9 @@ if (NODE) {
 }
 
 import { chromium } from 'playwright-core';
-const BASE = 'http://localhost:5180/index.html', NET = process.argv.includes('--net'), errs = [], b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
+const NET = process.argv.includes('--net');
+const test = NET && await import('./test-host.mjs'), host = NET && await test.testHost();
+const BASE = host?.base ?? 'http://localhost:5180/index.html', errs = [], b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
 setTimeout(() => { console.log('TIMEOUT'); b.close().finally(() => process.exit(1)); }, 170000).unref();
 const ready = (p) => p.waitForFunction(() => window.__ready, null, { timeout: 90000 }), zz = (ms) => new Promise((r) => setTimeout(r, ms)), watch = (p, n) => { p.on('pageerror', (e) => errs.push(`${n} ${String(e.stack).slice(0, 300)}`)); p.on('console', (m) => m.type() === 'error' && errs.push(`${n} ${m.text().slice(0, 300)}`)); };
 
@@ -102,16 +105,16 @@ async function alone() {
 }
 
 async function together() {
-  const cx = await b.newContext({ viewport: { width: 1280, height: 720 } }), A = await cx.newPage(), B = await cx.newPage(); watch(A, 'A'); watch(B, 'B'); await A.goto(BASE + '?net=loop&auto&weapon=m4a1'); await ready(A);
+  const cx = await b.newContext({ viewport: { width: 1280, height: 720 } }), A = await cx.newPage(), B = await cx.newPage(); watch(A, 'A'); watch(B, 'B'); await A.goto(BASE + '?quality=low&auto&weapon=m4a1'); await ready(A);
   // from the range: choose the other map in the lobby and create; the page reloads and the room is there
   await A.evaluate(() => G.setState('menu', 'pause')); await A.waitForSelector('.nu-lobby', { state: 'visible' }); await A.locator('.nu-field input').first().fill('Проверка'); await A.locator('.nu-maps label').nth(1).click(); await Promise.all([A.waitForNavigation(), A.getByRole('button', { name: 'Создать комнату' }).click()]); await ready(A); await A.waitForFunction(() => window.G?.net?.active, null, { timeout: 20000 });
-  const a = await A.evaluate(() => ({ map: G.map.id, code: G.net.code, search: location.search, hash: location.hash, nick: G.net.me.nick })); ok(a.map === 'bazaar' && a.code[0] === 'B' && /net=loop/.test(a.search) && /auto/.test(a.search) && a.hash === '#room=' + a.code && a.nick === 'Проверка', 'range -> new room on the bazaar', a);
+  const a = await A.evaluate(() => ({ map: G.map.id, code: G.net.code, search: location.search, hash: location.hash, nick: G.net.me.nick })); ok(a.map === 'bazaar' && a.code[0] === 'B' && /quality=low/.test(a.search) && /auto/.test(a.search) && a.hash === '#room=' + a.code && a.nick === 'Проверка', 'range -> new room on the bazaar', a);
   // the friend stands on the range and types the code
-  await B.goto(BASE + '?net=loop&auto&weapon=m4a1&pos=2,2.6,0,0'); await ready(B); await Promise.all([B.waitForNavigation(), B.evaluate((c) => { G.net.join(c).catch(() => {}); }, a.code)]); await ready(B); const joined = await A.waitForFunction(() => [...G.net.peers.values()][0]?.pose, null, { timeout: 30000 }).then(() => true, () => false) && await B.waitForFunction(() => [...G.net.peers.values()][0]?.pose, null, { timeout: 30000 }).then(() => true, () => false); ok(joined, 'a B-code typed on the range leads into the same room', await B.evaluate(() => [G.map.id, location.search, location.hash]));
+  await B.goto(BASE + '?quality=low&auto&weapon=m4a1&pos=2,2.6,0,0'); await ready(B); await Promise.all([B.waitForNavigation(), B.evaluate((c) => { G.net.join(c).catch(() => {}); }, a.code)]); await ready(B); const joined = await A.waitForFunction(() => [...G.net.peers.values()][0]?.pose, null, { timeout: 30000 }).then(() => true, () => false) && await B.waitForFunction(() => [...G.net.peers.values()][0]?.pose, null, { timeout: 30000 }).then(() => true, () => false); ok(joined, 'a B-code typed on the range leads into the same room', await B.evaluate(() => [G.map.id, location.search, location.hash]));
   for (const p of [A, B]) await p.evaluate(() => { G.log = []; G.peer = () => G.net.peers.values().next().value; for (const n of ['net:hit', 'net:kill', 'net:death']) G.bus.on(n, (e) => G.log.push([n, e.zone, e.kill])); G.bus.on('net:respawn', () => { const q = G.player.position; G.landed = [q.x, q.y, q.z, G.player.yaw]; }); G.pipeline.render = () => G.scene.updateMatrixWorld(); G.setState('play'); });
-  const tp = (p, x, z, y) => p.evaluate(([x, z, y]) => G.player.teleport(x, z, y), [x, z, y]), lands = [];
+  const tp = (...args) => test.placePlayer(host.game, ...args), lands = [];
   for (let round = 0; round < 4; round++) {
-    const [x, z] = [[39, 2], [-6, 12], [-33, -33], [30, -36]][round]; await tp(A, x, z, 0); await tp(B, x, z - 7, Math.PI); await zz(round ? 1900 : 900); // the protection after a respawn runs out
+    const [x, z] = [[39, 2], [-6, 12], [-33, -33], [30, -36]][round]; await tp(A, x, z, 0); await tp(B, x, z - 7, Math.PI); await zz(1900); // the protection after a respawn runs out
     const dead = () => B.evaluate(() => !G.net.me.alive || !!G.landed); await B.evaluate(() => { G.landed = null; }); await A.evaluate(() => { G.handling.ammo[G.handling.id].mag = 28; G.handling.mode = 'semi'; });
     for (let i = 0; i < 8 && !(await dead()); i++) { await A.evaluate(() => { const m = G.peer().avatar.hitboxes.find((h) => h.userData.zone === 'head'), v = new G.THREE.Vector3(); m.geometry.computeBoundingBox(); m.geometry.boundingBox.getCenter(v).applyMatrix4(m.matrixWorld).sub(G.camera.position); G.player.yaw = Math.atan2(-v.x, -v.z); G.player.pitch = Math.atan2(v.y, Math.hypot(v.x, v.z)); }); await zz(120); await A.evaluate(() => G.input.sim.down('fire')); await zz(70); await A.evaluate(() => G.input.sim.up('fire')); await zz(300); }
     ok(await dead(), `round ${round + 1}: one kills the other`, await B.evaluate(() => G.log.splice(0))); await B.waitForFunction(() => G.landed, null, { timeout: 8000 }).catch(() => {});
@@ -119,4 +122,4 @@ async function together() {
   }
   ok(new Set(lands).size > 1, 'not always the same place', lands); const score = await A.evaluate(() => [G.net.me.kills, G.peer().deaths, G.net.me.safe]); ok(score[0] === 4 && score[1] === 4 && !score[2], 'the score is kept, no safe zone', score);
 }
-try { await (NET ? together() : alone()); ok(!errs.length, 'no errors on the page', errs.length ? [...new Set(errs)].slice(0, 5) : undefined); } catch (e) { ok(false, String(e.stack).slice(0, 600)); console.log(errs.slice(0, 5)); } finally { await b.close(); } console.log(bad ? `${bad} FAILED` : 'all passed'); process.exit(bad ? 1 : 0);
+try { await (NET ? together() : alone()); ok(!errs.length, 'no errors on the page', errs.length ? [...new Set(errs)].slice(0, 5) : undefined); } catch (e) { ok(false, String(e.stack).slice(0, 600)); console.log(errs.slice(0, 5)); } finally { await b.close(); if (host) await host.close(); } console.log(bad ? `${bad} FAILED` : 'all passed'); process.exit(bad ? 1 : 0);

@@ -61,7 +61,7 @@ export function createDrills(ctx) {
     (h.id === gun ? h.refresh() : h.equip(gun)).then(() => { if (my === token && run === r && r.weapon === gun && h.id !== gun && h.state === 'ready') { toast(`${WEAPONS[gun].name}: оружие не собрано`, 'warn'); stop(); } });
   }
   const normalTime = () => { if (ctx.timeScale >= 1) return false; ctx.timeScale = 1; bus.emit('slowmo', { on: false }); return true; };
-  function toSpot(r) { const s = (r.spot = r.def.place(ctx, r)), p = ctx.player; p.teleport(s.x, s.z, s.yaw, s.pitch); p.setStance?.(s.stance ?? 'stand', true); }
+  function toSpot(r) { const s = (r.spot = r.def.place(ctx, r)), p = ctx.player; if (ctx.net?.active) ctx.net.drill(r); else p.teleport(s.x, s.z, s.yaw, s.pitch); p.setStance?.(s.stance ?? 'stand', true); }
   /** precise courses start on single shots; whatever was set before comes back afterwards */
   function modeFor(r) {
     const h = ctx.handling, d = r.def; if (h.mode !== 'safe' && !(d.rounds <= 6 && !d.roam)) return;

@@ -1,0 +1,11 @@
+.git
+.env*
+.vercel
+node_modules
+dist*
+shots
+net-shots
+docs
+tools
+*.tmp
+.DS_Store

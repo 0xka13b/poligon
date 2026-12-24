@@ -18,7 +18,7 @@ function wanted(x, z, s) {
   return w;
 }
 
-function buildMesh() {
+export function buildMesh() {
   const W = NX * ROOT / U + 1, map = new Map(), pos = [], leaves = [];
   const vert = (i, j) => { const k = j * W + i; let v = map.get(k); if (v === undefined) { v = pos.length / 3; const x = X0 + i * U, z = Z0 + j * U; pos.push(x, groundHeight(x, z), z); map.set(k, v); } return v; };
   const split = (i, j, n, tile) => { const s = n * U; if (n > 1 && s > wanted(X0 + (i + n / 2) * U, Z0 + (j + n / 2) * U, s)) { const h = n / 2; split(i, j, h, tile); split(i + h, j, h, tile); split(i, j + h, h, tile); split(i + h, j + h, h, tile); } else { leaves.push(i, j, n, tile); vert(i, j); vert(i + n, j); vert(i, j + n); vert(i + n, j + n); } };

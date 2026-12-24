@@ -30,13 +30,18 @@ export async function warmAvatars(ctx) {
   } finally { r.setRenderTarget(keep); rt.dispose(); t.dispose(); }
 }
 
-export function createAvatar(ctx, { color = '#b5651d' } = {}) {
-  const ground = ctx.world.groundHeight, M = materials(ctx.map?.cover), src = bodyGeometry(), root = new THREE.Group(); root.name = 'avatar';
-  const geo = new THREE.BufferGeometry(); for (const k in src.geometry.attributes) geo.setAttribute(k, k === 'color' ? src.geometry.attributes[k].clone() : src.geometry.attributes[k]); geo.setIndex(src.geometry.index); geo.boundingSphere = src.geometry.boundingSphere;
-  const body = new THREE.SkinnedMesh(geo, M.body), skel = new THREE.Skeleton(Array.from({ length: BONES }, () => new THREE.Bone())); skel.computeBoneTexture(); skel.update = () => {}; // matrices are written by setPose
-  body.bindMode = THREE.DetachedBindMode; body.bind(skel, new THREE.Matrix4()); body.boundingSphere = geo.boundingSphere; body.castShadow = body.receiveShadow = true;
-  const gun = new THREE.Mesh(gunGeometry('m4a1'), M.gun); gun.castShadow = gun.receiveShadow = true; const spark = new THREE.Sprite(glares().light); spark.visible = false; root.add(body, gun, spark); ctx.scene.add(root);
-  const hitMat = M.body, hitboxes = HIT.map((h) => { const m = new THREE.Mesh(h.geometry, hitMat); m.userData.zone = h.zone; m.userData.part = h.part; m.userData.bone = h.bone; m.layers.set(HIT_LAYER); m.matrixAutoUpdate = m.matrixWorldAutoUpdate = false; m.name = 'hitbox'; root.add(m); return m; }); // on a layer no camera draws; rays test all layers
+export function createAvatar(ctx, { color = '#b5651d', hitboxesOnly = false } = {}) {
+  const ground = ctx.world.groundHeight, root = new THREE.Group(); root.name = 'avatar';
+  // The server uses the identical pose solver, without skins, textures or gun geometry.
+  const M = hitboxesOnly ? null : materials(ctx.map?.cover), src = hitboxesOnly ? null : bodyGeometry();
+  let geo, body, spark, gun = new THREE.Object3D(), skel = { boneMatrices: new Float32Array(BONES * 16) };
+  if (!hitboxesOnly) {
+    geo = new THREE.BufferGeometry(); for (const k in src.geometry.attributes) geo.setAttribute(k, k === 'color' ? src.geometry.attributes[k].clone() : src.geometry.attributes[k]); geo.setIndex(src.geometry.index); geo.boundingSphere = src.geometry.boundingSphere;
+    body = new THREE.SkinnedMesh(geo, M.body); skel = new THREE.Skeleton(Array.from({ length: BONES }, () => new THREE.Bone())); skel.computeBoneTexture(); skel.update = () => {}; // matrices are written by setPose
+    body.bindMode = THREE.DetachedBindMode; body.bind(skel, new THREE.Matrix4()); body.boundingSphere = geo.boundingSphere; body.castShadow = body.receiveShadow = true;
+    gun = new THREE.Mesh(gunGeometry('m4a1'), M.gun); gun.castShadow = gun.receiveShadow = true; spark = new THREE.Sprite(glares().light); spark.visible = false; root.add(body, gun, spark); ctx.scene.add(root);
+  }
+  const hitMat = M?.body ?? new THREE.MeshBasicMaterial(), hitboxes = HIT.map((h) => { const m = new THREE.Mesh(h.geometry, hitMat); m.userData.zone = h.zone; m.userData.part = h.part; m.userData.bone = h.bone; m.layers.set(HIT_LAYER); m.matrixAutoUpdate = m.matrixWorldAutoUpdate = false; m.name = 'hitbox'; root.add(m); return m; }); // on a layer no camera draws; rays test all layers
 
   let id = 'm4a1', gd = GUNS.m4a1, first = true, bodyYaw = 0, crouch = 0, prone = 0, air = 0, vault = 0, sprint = 0, ads = 0, reload = 0, reloadT = 0, away = 0, move = 0, phase = 0, speed = 0, vx = 0, vz = 0, time = 0, recoil = 0, pump = 1, flP = 0, flR = 0, turn = 0, lx = 0, lz = 0, base = 0, baseX = 0, baseY = 0, baseZ = 0, tail = 0, tailX = 1e9, tailZ = 0, bed = 0;
   let dead = false, sawDead = false, grace = 0, dt0 = 0, fallYaw = 0, twist = 0; const fall = V(), axis = V(), gp0 = V(), gq0 = Q(), gq1 = Q(), slope = { hip: 0, head: 0, foot: 0 };
@@ -151,16 +156,17 @@ export function createAvatar(ctx, { color = '#b5651d' } = {}) {
     // ---- gun transform; a dropped gun falls beside the body and lies flat
     if (dead) { const t = clamp(dt0 / 0.55); pGun.copy(gp0); pGun.x += fall.x * 0.25 * t + cy * 0.18 * t; pGun.z += fall.z * 0.25 * t - sy * 0.18 * t; pGun.y = Math.max(0.03 + slope.hip * t, gp0.y + 0.3 * dt0 - 4.9 * dt0 * dt0); qGun.copy(gq0).slerp(gq1, smooth(t)); }
     gun.position.copy(pGun); gun.quaternion.copy(qGun);
-    skel.boneTexture.needsUpdate = true; const e = skel.boneMatrices;
+    if (!hitboxesOnly) skel.boneTexture.needsUpdate = true; const e = skel.boneMatrices;
     for (let i = 0; i < hitboxes.length; i++) { const h = hitboxes[i], o = h.userData.bone * 16, w = h.matrixWorld.elements; for (let k = 0; k < 16; k++) w[k] = e[o + k]; w[12] += pos.x; w[13] += pos.y; w[14] += pos.z; }
     // ---- a weapon light or laser seen from its front
+    if (hitboxesOnly) { first = false; return; }
     spark.visible = false; if ((p.light || p.laser) && !dead) { spark.position.set(long ? 0.03 : 0, long ? 0.03 : -0.03, gd.tip * (long ? 0.72 : 0.9)).applyQuaternion(qGun).add(pGun); a.copy(ctx.camera.position).sub(pos).sub(spark.position); const l = a.length(), f = b.set(0, 0, -1).applyQuaternion(qGun).dot(a) / (l || 1), k = p.light ? smooth(invLerp(0.80, 1, f)) : f > 0.9995 ? 1 : 0.25 * smooth(invLerp(0.9, 1, f)); if (k > 0.01) { spark.visible = true; spark.material = p.light ? glare.light : glare.laser; spark.scale.setScalar(k * (p.light ? 0.22 + 0.026 * l : 0.07 + 0.007 * l)); } }
     first = false;
   }
 
   const self = {
     root, body, gun, hitboxes, color: null, get weapon() { return id; }, setPose,
-    setWeapon(w) { if (!GUNS[w] || (w === id && gun.geometry === gunGeometry(w))) return; id = w; gd = GUNS[w]; gun.geometry = gunGeometry(w); pump = 1; },
+    setWeapon(w) { if (!GUNS[w] || w === id) return; id = w; gd = GUNS[w]; if (!hitboxesOnly) gun.geometry = gunGeometry(w); pump = 1; },
     fire() { recoil = 1; pump = 0; },
     hit(zone) { const s = Math.random() < 0.5 ? -1 : 1; flP += zone === 'head' ? 0.30 : zone === 'torso' ? -0.20 : 0.07; flR += s * (zone === 'torso' ? 0.08 : 0.16); },
     /** dir: world direction the bullet was flying; the body goes the same way */
@@ -176,8 +182,8 @@ export function createAvatar(ctx, { color = '#b5651d' } = {}) {
     muzzle(out) { return out.set(0, 0, gd.tip).applyQuaternion(gun.quaternion).add(gun.position).add(pos); },
     setName(s) { root.name = 'avatar:' + String(s).slice(0, 14); }, // the tag on screen belongs to ui.js
     setColor(v) { const k = new THREE.Color(v), hsl = k.getHSL({}); k.setHSL(hsl.h, Math.min(hsl.s, 0.48), clamp(hsl.l, 0.18, 0.26)); self.color = k; const at = geo.attributes.color; for (let i = src.armFrom; i < src.armTo; i++) at.setXYZ(i, k.r * 0.6, k.g * 0.6, k.b * 0.6); at.needsUpdate = true; },
-    dispose() { for (const h of hitboxes) ctx.world.removeShootable?.(h); root.removeFromParent(); for (const k of Object.keys(geo.attributes)) if (k !== 'color') geo.deleteAttribute(k); geo.setIndex(null); geo.dispose(); skel.dispose(); },
+    dispose() { for (const h of hitboxes) ctx.world.removeShootable?.(h); root.removeFromParent(); if (hitboxesOnly) return hitMat.dispose(); for (const k of Object.keys(geo.attributes)) if (k !== 'color') geo.deleteAttribute(k); geo.setIndex(null); geo.dispose(); skel.dispose(); },
   };
-  self.setColor(color); return self;
+  if (!hitboxesOnly) self.setColor(color); return self;
 }
 const qGun0 = Q(), hipJ = V();

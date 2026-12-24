@@ -1,28 +1,10 @@
-// Hits, damage, death, respawn, scores and what other players' shots look and sound like.
-// The shooter decides what was hit (its own ballistics against the avatars it sees), the victim owns its hp and announces its own death.
+// Local presentation only. Damage, scores and respawns arrive from the server.
+import { separate } from './separate.js';
 import * as THREE from 'three';
 import { WEAPONS, computeStats } from '../data/weapons.js';
-import { AMMO } from '../data/calibers.js';
 import { rk4, dragTable, dragFactor } from '../ballistics/drag.js';
 import { clamp, rng, DEG } from '../core/math.js';
 
-// ------------------------------------------------------------------ pure maths, tested in node
-export const ZONE_K = { head: 4, torso: 1, limb: 0.6 }, HP = 100, RESPAWN = 3, PROTECT = 1.5;
-/** Damage of one projectile that arrives with `energy` joules: 9 mm ~21, 5.56 ~32, 7.62 ~53, .338 > 100, a 00 pellet ~15. A rifle bullet in the head always kills. */
-export function damage(energy, zone = 'torso', expand = 0) {
-  if (!(energy > 0)) return 0; const d = (16 * (1 - Math.exp(-energy / 150)) + 0.0072 * energy + 1.95e-6 * energy * energy) * (1 + 0.25 * expand) * (ZONE_K[zone] ?? 1); return zone === 'head' && energy > 660 ? Math.max(HP, d) : d;
-}
-/** The most one trigger pull of this weapon can do to a zone, with any barrel and ammunition */
-export const maxDamage = (id, zone) => { const w = WEAPONS[id]; let m = 0; for (const a of Object.values(AMMO[w.caliber])) { const v = (a.v ?? w.mv * 1.06 * (a.mv ?? 1)) * 1.01; m = Math.max(m, damage(0.5 * a.mass * v * v, zone, a.expand) * (a.pellets ?? 1)); } return m; };
-/** Damage budget of one shooter: refills at the weapon's rate of fire, holds a little over two shots. */
-export function createBudget() {
-  let id = null, left = 0, at = 0; return (weapon, zone, dmg, now) => {
-    const shot = Math.min(255, maxDamage(weapon, 'head')), cap = shot * 2.2; if (id === null) left = cap; left = Math.min(cap, left + (now - at) * shot * WEAPONS[weapon].rpm / 60 * 1.2); id = weapon; at = now;
-    if (!(dmg > 0) || dmg > maxDamage(weapon, zone) * 2 + 1 || dmg > left) return false; left -= dmg; return true;
-  };
-}
-/** The shed and the whole base behind the firing line. Other maps bring their own isSafe. */
-export const isSafe = (x, z) => z > -0.75, shed = isSafe;
 /** When and where a supersonic bullet is heard: s = metres flown at the point whose shock reaches the ear, t = seconds after the shot; null if it never does. s0: closest approach along the path, miss: its distance. */
 export function crackAt(s0, miss, v, c = 343) { if (v <= c * 1.01) return null; const s = s0 - miss * c / Math.sqrt(v * v - c * c); return s > 0 ? { s, t: s / v + Math.hypot(s0 - s, miss) / c } : null; }
 
@@ -31,72 +13,30 @@ const V = () => new THREE.Vector3(), THICK = { head: 0.18, torso: 0.25, limb: 0.
 const SOUND = { grass: 'dirt', sand: 'sandbag', steel: 'thick', paper: null, water: 'mud', flesh: 'fabric' }, NP = 24, TS = 1 / 20, FLIGHTS = 64, PELLETS = 6;
 
 export function createCombat(ctx, net) {
-  const { world, bus } = ctx, isSafe = ctx.map?.isSafe ?? shed, SPOTS = ctx.map?.spawns ?? [], me = net.me, S = new Map(), sec = () => performance.now() / 1000, a = V(), b = V(), d = V(), e = V(), offs = [];
-  Object.assign(me, { hp: HP, kills: me.kills ?? 0, deaths: me.deaths ?? 0, alive: true, safe: true, respawnIn: 0 }); let protect = 0, awayAt = 0;
+  const { world, bus } = ctx, me = net.me, S = new Map(), sec = () => performance.now() / 1000, a = V(), b = V(), e = V(), offs = [];
   const on = (n, f) => offs.push(bus.on(n, f));
 
-  // ---------------------------------------------------------------- my bullets against their bodies
+  // Local projectiles still stop at the rendered body for impact effects.
   function solid(s, v) { if (s.solid === v) return; s.solid = v; for (const m of s.boxes) if (v) world.addShootable(m, { surface: 'fabric', thickness: THICK[m.userData.zone] ?? 0.2, target: s.target }); else world.removeShootable(m); }
   function add(peer) {
-    if (!peer || S.has(peer.id)) return; const s = { peer, boxes: peer.avatar?.hitboxes ?? [], solid: false, dead: false, deadAt: -9, budget: createBudget(), n: 0, dmg: 0, best: 0, zone: 'torso', dist: 0, weapon: '', dir: V() };
-    s.target = { kind: 'player', id: peer.id, position: peer.avatar?.root.position, onHit: (h) => onHit(s, h) };
-    for (const m of s.boxes) { m.userData.ownHoles = m.userData.noDecal = true; m.userData.peer = peer.id; } peer.hp ??= HP; peer.kills ??= 0; peer.deaths ??= 0; peer.alive ??= true; S.set(peer.id, s);
+    const boxes = peer.avatar.hitboxes;
+    for (const m of boxes) { m.userData.ownHoles = m.userData.noDecal = true; m.userData.peer = peer.id; }
+    S.set(peer.id, { peer, boxes, solid: false, target: { kind: 'player', id: peer.id, position: peer.avatar.root.position } });
   }
   function remove(id) { const s = S.get(id); if (s) { solid(s, false); S.delete(id); } }
-  function onHit(s, h) {
-    const p = s.peer; if (s.dead || p.pose?.safe || me.safe) return; const bl = ctx.ballistics.active.find((x) => x.hit?.point === h.point); if (bl && isSafe(bl.origin.x, bl.origin.z)) return;
-    // one bullet through an arm into the chest counts once, as the worse of the two wounds
-    const zone = h.object.userData.zone, full = damage(h.energy, zone, h.stats.ammo.expand); let dmg = full; if (bl) { const w = bl.wound; if (w && w.s === s && w.t0 === bl.t0) { dmg = Math.max(0, full - w.dmg); w.dmg = Math.max(w.dmg, full); } else bl.wound = { s, t0: bl.t0, dmg: full }; }
-    if (dmg <= 0) return; s.dmg += dmg; s.n++; if (full > s.best) { s.best = full; s.zone = zone; } s.dist = h.travel; s.weapon = h.stats.id;
-  }
-  /** same frame as the impact; a shell full of pellets is one packet */
-  function flush(s) { if (!s.n) return; const dmg = clamp(Math.round(s.dmg), 1, 255), m = { zone: s.zone, dmg, weapon: s.weapon, distance: s.dist }; net.send.hit({ to: s.peer.id, ...m }); s.peer.avatar?.hit?.(m.zone); s.n = s.dmg = s.best = 0; bus.emit('net:hit', { to: s.peer.id, zone: m.zone, dmg, kill: false }); }
 
-  // ---------------------------------------------------------------- my body
-  const markAway = () => { const w = ctx.state !== 'play' || document.hidden; if (w !== awayAt > 0) awayAt = w ? sec() : 0; }; on('state', markAway); document.addEventListener('visibilitychange', markAway);
   function hurt(h) {
-    const s = S.get(h.from), peer = s?.peer, now = sec(); if (!s || !me.alive || me.safe || protect > now || (awayAt && now - awayAt > 1) || peer.pose?.safe || !s.budget(h.weapon, h.zone, h.dmg, now)) return;
-    me.hp = Math.max(0, me.hp - h.dmg); bus.emit('net:hurt', { from: h.from }); d.copy(ctx.player.position); if (peer.pose) d.sub(peer.pose); d.setY(0).normalize(); // the way the bullet flew
     const k = ctx.player.kick, sc = Math.min(1, h.dmg / 40); k.pitch += (0.6 + 1.6 * sc) * DEG * (h.zone === 'head' ? 1.5 : 1); k.roll += (Math.random() < 0.5 ? -1 : 1) * 2.2 * sc * DEG; k.yaw += (Math.random() - 0.5) * 1.6 * sc * DEG;
-    ctx.foley?.play?.('hit.fabric', { gain: 0.5 + 0.3 * sc, cat: 'body' }); ctx.foley?.play?.('handbump', { gain: 0.25 * sc, cat: 'body' }); if (me.hp <= 0) die(peer, h);
+    ctx.foley?.play?.('hit.fabric', { gain: 0.5 + 0.3 * sc, cat: 'body' }); ctx.foley?.play?.('handbump', { gain: 0.25 * sc, cat: 'body' });
   }
-  function die(peer, h) {
-    me.alive = false; me.hp = 0; me.deaths++; me.respawnAt = sec() + RESPAWN; peer.kills++; const k = { killer: peer.id, zone: h.zone, weapon: h.weapon, distance: h.distance, dir: d.clone() }; net.send.death(k);
-    ctx.player.setStance('prone', true); bus.emit('net:kill', { ...k, victim: me.id }); bus.emit('net:death', { by: peer.id });
-  }
-  /** One of the map's own places: out of sight of every living enemy, then far from them, with enough chance in it that nobody can wait at the next one. */
-  function listed(out) {
-    const col = ctx.player.collision, foes = [...net.peers.values()].filter((p) => p.pose && p.alive !== false && p.pose.alive !== false); let best = -Infinity, pick = SPOTS[0]; col?.sync();
-    for (const s of SPOTS) {
-      const y = world.groundHeight(s.x, s.z); let near = 70, seen = 0; for (const p of foes) { const q = p.pose; near = Math.min(near, Math.hypot(q.x - s.x, q.z - s.z)); if (sees(q, s.x, y, s.z)) seen++; }
-      const v = Math.min(near, 45) - (near < 14 ? 60 : 0) - 80 * seen - (col && !col.clear(s.x, s.z, y + 0.1, y + 1.9, 0.3) ? 500 : 0) - (s === last ? 15 : 0) + Math.random() * 18; if (v > best) { best = v; pick = s; }
-    }
-    last = pick; return out.set(pick.x, world.groundHeight(pick.x, pick.z), pick.z);
-  }
-  let last = null; const sees = (q, x, y, z) => [1.7, 1.35, 0.9, 0.3].some((h) => { d.set(x - q.x, y + h - q.y - 1.68, z - q.z); const L = d.length(); return L < 0.3 || !world.raycast(e.set(q.x, q.y + 1.68, q.z), d.divideScalar(L), L, (m) => m.userData.peer === undefined); });
-  /** far from everyone alive, on open flat ground, never in the safe zone */
-  function spawnPoint(out) {
-    if (SPOTS.length) return listed(out); const col = ctx.player.collision; let best = -1; col?.sync(); out.set(0, 0, -8);
-    for (let i = 0; i < 60; i++) { const x = -60 + Math.random() * 150, z = -112 + Math.random() * 100, y = world.groundHeight(x, z); if (world.groundNormal(x, z, a).y < 0.9 || (col && !col.clear(x, z, y + 0.1, y + 1.9, 0.45))) continue; let near = 90; for (const p of net.peers.values()) if (p.pose && p.alive !== false) near = Math.min(near, Math.hypot(p.pose.x - x, p.pose.z - z)); near += Math.random() * 25; if (near > best) { best = near; out.set(x, y, z); } }
-    return out;
-  }
-  function respawn() {
-    spawnPoint(b); const yaw = SPOTS.length ? last.yaw : Math.atan2(b.x - 15, b.z + 55); ctx.player.teleport(b.x, b.z, yaw); ctx.player.setStance('stand', true); ctx.handling.resupply?.();
-    Object.assign(me, { alive: true, hp: HP, safe: false, respawnIn: 0 }); protect = sec() + PROTECT; net.send.spawn({ x: b.x, y: b.y, z: b.z, yaw }); bus.emit('net:respawn', {});
-  }
-  /** first step into the arena: a listed place and the same protection as after a death */
-  function enter() { if (!SPOTS.length || !me.alive) return false; spawnPoint(b); ctx.player.teleport(b.x, b.z, last.yaw); protect = sec() + PROTECT; return true; }
-  on('weapon:fire', () => { protect = 0; });
   // a dead man may look around but not act
   const { held, pressed } = ctx.input; ctx.input.held = (k) => (me.alive || !FROZEN.has(k)) && held(k); ctx.input.pressed = (k) => (me.alive || !FROZEN.has(k)) && pressed(k);
 
-  // ---------------------------------------------------------------- their lives
-  function onKill(m) {
-    const s = S.get(m.victim), now = sec(), p = s?.peer; if (!s || now - s.deadAt < RESPAWN - 0.5) return; s.dead = true; s.deadAt = now; p.hp = 0; p.deaths++; solid(s, false); p.avatar?.die?.(m.dir ?? d.set(0, 0, 1));
-    if (m.killer === me.id) { me.kills++; bus.emit('net:hit', { to: p.id, zone: m.zone, dmg: 0, kill: true }); } else if (m.killer !== p.id) { const k = S.get(m.killer); if (k) k.peer.kills++; }
-  }
-  function onSpawn({ id }) { const s = S.get(id); if (!s) return; s.dead = false; s.peer.hp = HP; s.peer.avatar?.revive?.(); }
-  on('net:join', ({ id }) => add(net.peers.get(id))); on('net:leave', ({ id }) => remove(id)); on('net:hit', (h) => h.from && hurt(h)); on('net:kill', onKill); on('net:spawn', onSpawn); on('net:shot', onShot);
+  on('net:join', ({ id }) => add(net.peers.get(id)));
+  on('net:leave', ({ id }) => remove(id));
+  on('net:hurt', hurt);
+  on('net:death', () => ctx.player.setStance('prone', true));
+  on('net:shot', onShot);
 
   // ---------------------------------------------------------------- their shots: every flight is solved once, on arrival, then only played back
   const stats = new Map(), statsOf = (id, sup) => { const k = id + (sup ? '+' : ''); let s = stats.get(k); if (!s) { s = computeStats(id, sup ? (id === 'mp5' ? { barrel: 'sd' } : { muzzle: 'supp' }) : {}); s.table = dragTable(s.ammo); s.K = dragFactor(s.ammo); stats.set(k, s); voice(k, s); } return s; };
@@ -111,7 +51,7 @@ export function createCombat(ctx, net) {
     return len;
   }
   function onShot(m) {
-    const s = S.get(m.id), peer = s?.peer; if (!s || s.dead) return; const now = sec(); s.shots = Math.min(6, (s.shots ?? 6) + (now - (s.shotAt ?? now)) * WEAPONS[m.weapon].rpm / 60 * 1.3); s.shotAt = now; if (s.shots < 1) return; s.shots--;
+    const s = S.get(m.id), peer = s?.peer; if (!s || !peer.alive) return; const now = sec(); s.shots = Math.min(6, (s.shots ?? 6) + (now - (s.shotAt ?? now)) * WEAPONS[m.weapon].rpm / 60 * 1.3); s.shotAt = now; if (s.shots < 1) return; s.shots--;
     const o = m.origin, dir = m.dir, T = statsOf(m.weapon, m.suppressed); if (peer.pose && Math.hypot(o.x - peer.pose.x, o.z - peer.pose.z) > 6) return; // nobody fires from where he is not
     peer.avatar?.fire?.(); const fl = flashes[li]; li = (li + 1) % flashes.length; fl.on = true; fl.age = 0; fl.k = m.suppressed ? 0.12 : 1; peer.avatar?.muzzle ? peer.avatar.muzzle(fl.p) : fl.p.copy(o); fl.d.copy(dir);
     src = peer.id; const n = T.ammo.pellets ?? 1; let len = 0; if (n > 1) { const R = rng(m.tick) /* the same cone on every screen */, sd = T.ammo.spreadMoa * DEG / 60 / 3.6; for (let i = 0; i < Math.min(n, PELLETS); i++) len = fly(o, e.set(dir.x + R.gauss() * sd, dir.y + R.gauss() * sd, dir.z + R.gauss() * sd).normalize(), T); } else len = fly(o, dir, T);
@@ -144,21 +84,16 @@ export function createCombat(ctx, net) {
     if (pool) { pool.until = n ? Infinity : -1; pool.flush(0); }
   }
 
-  // ---------------------------------------------------------------- bodies are solid, but softly: each player steps out of the other
-  function push(dt) {
-    const P = ctx.player.position, v = ctx.player.velocity; if (!me.alive || ctx.player.vaulting || ctx.state !== 'play') return;
-    for (const s of S.values()) {
-      const q = s.peer.pose; if (!q || s.dead || q.alive === false || Math.abs(q.y - P.y) > 1.5) continue; let dx = P.x - q.x, dz = P.z - q.z, l = Math.hypot(dx, dz); if (l >= 0.6) continue; if (l < 0.01) { dx = Math.sin(ctx.player.yaw); dz = Math.cos(ctx.player.yaw); l = 1; } dx /= l; dz /= l;
-      const m = (0.6 - Math.min(l, 0.6)) * (l < 0.42 ? 1 : 1 - Math.exp(-22 * dt)), px = P.x, pz = P.z, vn = v.x * dx + v.z * dz; P.x += dx * m; P.z += dz * m; if (vn < 0) { v.x -= dx * vn; v.z -= dz * vn; } ctx.player.collision?.resolve(P, v, px, pz, P.y + 0.35, P.y + ctx.player.eyeHeight + 0.12);
-    }
-  }
-
   function update(dt) {
-    markAway(); const now = sec(), P = ctx.player.position; me.safe = isSafe(P.x, P.z); if (!me.alive) { me.respawnIn = Math.max(0, me.respawnAt - now); if (me.respawnIn <= 0) respawn(); }
-    for (const s of S.values()) { flush(s); const q = s.peer.pose; solid(s, !s.dead && !!q && q.alive !== false); if (q && q.weapon !== s.held) { s.held = q.weapon; statsOf(q.weapon, false); } }
-    push(dt); drawShots(dt);
+    for (const s of S.values()) {
+      const q = s.peer.pose;
+      solid(s, !!q && s.peer.alive);
+      if (q && q.weapon !== s.held) { s.held = q.weapon; statsOf(q.weapon, false); }
+    }
+    if (me.alive && ctx.state === 'play') separate(ctx.player, net.peers.values(), me.id, dt);
+    drawShots(dt);
   }
-  function dispose() { disposed = true; for (const id of [...S.keys()]) remove(id); for (const f of offs) f(); document.removeEventListener('visibilitychange', markAway); ctx.input.held = held; ctx.input.pressed = pressed; gunner?.terminate(); if (pool) { ctx.scene.remove(pool.mesh); pool.geo.dispose(); } if (!me.alive) { me.alive = true; ctx.player.setStance('stand', true); } }
+  function dispose() { disposed = true; for (const id of [...S.keys()]) remove(id); for (const f of offs) f(); ctx.input.held = held; ctx.input.pressed = pressed; gunner?.terminate(); if (pool) { ctx.scene.remove(pool.mesh); pool.geo.dispose(); } if (!me.alive) { me.alive = true; ctx.player.setStance('stand', true); } }
   for (const p of net.peers.values()) add(p);
-  return { update, dispose, spawnPoint, enter, get protected() { return protect > sec(); }, state: S, flights };
+  return { update, dispose };
 }
